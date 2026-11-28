@@ -1,0 +1,120 @@
+# Swale
+
+A calm, dark media toolkit for Linux and Windows. Download audio and video, record what's playing, convert and shrink files, and optionally make layered text-to-speech tracks.
+
+**Version 0.4.0** · [GitHub](https://github.com/noxot13/swale) · License: [MIT](LICENSE)
+
+## Features
+
+- **Downloader** – YouTube and 1,000+ sites via yt-dlp. Audio as Original (no re-encode), MP3 320–128 kbps, FLAC, ALAC, WAV, Opus, AAC/M4A or Vorbis (48 kHz stereo, cover art + tags), or video (Best/2160p…360p; MP4, MKV, WebM or Original container; optional 60/30/24 fps cap). Site helpers: native Suno support (title, artist, cover) and a generic page-media fallback for sites yt-dlp doesn't know. Cookies from a private **Firefox (Swale profile)** you sign in to once. Playlists expand into a persistent, resumable queue (`queue.json`, download archive by video ID, `.part` resume) with smart pacing (2–4 s, 5–8 s for 25+ items, automatic back-off after rate limits). Subtitles with auto-caption fallback. Friendly error messages + raw log, one-click **Update yt-dlp**.
+- **Recorder** – records system audio (PipeWire or PulseAudio on Linux; WASAPI loopback on Windows). Splits on song-title change (MPRIS via playerctl, gdbus fallback; Windows Media Session on Windows), on silence, or not at all. Embeds artist / title / album + cover art (fetched and cached the moment the player announces it). MP3, FLAC, ALAC, WAV, Opus, AAC, Vorbis.
+- **Converter** – any audio format, shrink video (High / Balanced / Small / Phone presets by short side, 320 kbps audio, Advanced: CRF/CQ, resolution, fps cap, H.264/HEVC/AV1, encoder speed, audio codec + bitrate or keep the original audio; NVIDIA NVENC, AMD/Intel VA-API, AMF, Quick Sync, VideoToolbox, or the CPU), upscale with Lanczos (720p–4K), or change container MKV ↔ MP4 without re-encoding. Cover art is preserved (or made from a video frame for video → audio) in MP3, M4A, FLAC and Opus/OGG, and kept through shrink / remux. Every conversion keeps its own row.
+- **TTS & Ambience (optional add-on)** – not required to use Swale. Install it from the Add-ons tab, or with **Install add-on package…** and a `swale-addon-tts-<ver>.zip` from [Releases](https://github.com/noxot13/swale/releases). Offline Kokoro voices with 1–4 voice blending, presets, pronunciations with single-click editing, built-in ambience (pink/brown noise, soft rain, warm drone, binaural beats, isochronic tones) or your own audio, and **Export Cleaned .txt** to save a script with your pronunciation rules applied for use in any TTS app. Existing Kokoro model files on the computer are reused instead of downloaded. Official add-ons can be updated on their own from a new zip. Custom add-ons: drop a Python module into `~/.config/swale/addons/`.
+- **Settings** – desktop shortcut (create / remove, plus a first-run prompt), **Check for updates** (AUR / AppImage / Windows aware), **Update yt-dlp**, and **Components & updates** (Swale, yt-dlp, deno, ffmpeg, add-ons, Kokoro runtime/model: Check all with per-item and total sizes, backup → install → self-check → automatic rollback, manual Roll back). AppImage launcher entry + bundled playerctl toggle, and the Kokoro model folder (auto-detect, Browse…, delete Swale's local duplicate copy).
+
+Default folders: `<Music>/Swale`, `<Music>/Swale/Recordings`, `<Music>/Swale/Converted`, `<Music>/Swale/TTS`, `<Videos>/Swale` (taken from your OS user folders on first run).
+
+## Install
+
+### Arch / CachyOS (AUR)
+
+The `swale` AUR package is coming soon. AUR new-account registration is currently closed, so it can't be published just yet.
+
+Once it's up:
+
+```sh
+yay -S swale
+# or: paru -S swale
+```
+
+That installs Swale with Python, PySide6, ffmpeg, yt-dlp, deno and playerctl from the official repos.
+
+### AppImage (any recent x86_64 Linux)
+
+Ubuntu / Pop!_OS 22.04+, Debian 12+, Fedora, Arch, and other systems with glibc 2.35 or newer.
+
+Download `Swale-<version>-x86_64.AppImage` from [Releases](https://github.com/noxot13/swale/releases), mark it executable, and run it:
+
+```sh
+chmod +x Swale-*-x86_64.AppImage
+./Swale-*-x86_64.AppImage
+```
+
+A 0.4.0 AppImage isn't attached yet; it will be added to the release when that build is ready. The AppImage bundles a portable Python and a trimmed PySide6. ffmpeg can come from your system (`sudo apt install ffmpeg`) or from Settings → Components & updates; yt-dlp from the system or Settings → Update yt-dlp. On first run it registers a "Swale (AppImage)" launcher entry (kept in sync if the file moves) and carries its own playerctl. Optional add-ons such as TTS & Ambience install on demand with the AppImage's own pip into `~/.local/share/swale/addons/`.
+
+### Windows 10 / 11 (x86_64)
+
+Download the installer (`Swale-<version>-windows-x86_64-setup.exe`) or the portable zip from [Releases](https://github.com/noxot13/swale/releases). Windows builds for 0.4.0 will be attached when they're ready.
+
+The installer can be "Install for me only" (no admin, `%LOCALAPPDATA%\Programs\Swale`) or "Install for all users" (`C:\Program Files\Swale`). Settings always stay per user (`%APPDATA%\swale`, `%LOCALAPPDATA%\swale`). Recording uses WASAPI loopback; track names come from the Windows Media Session. `Swale-debug.bat` in the portable zip runs Swale with a console for troubleshooting.
+
+### From source
+
+Requirements: Python 3.10+, PySide6, ffmpeg, yt-dlp (or let Swale download its own), deno. Optional: playerctl, pip (for add-ons).
+
+```sh
+git clone https://github.com/noxot13/swale.git
+cd swale
+./install.sh                      # per-user install: venv, ~/.local/bin/swale, app-menu entry
+swale --check                     # list detected tools
+```
+
+## Updating
+
+- **AUR:** `yay -Syu swale` or `paru -Syu swale`, or Settings → Check for updates (opens the command in a terminal).
+- **AppImage:** Settings → Check for updates downloads the new file, verifies it, and swaps it in place.
+- **Windows:** Settings → Check for updates downloads the new installer (or zip) and launches it.
+- **From source:** `git pull` and run `./install.sh` again.
+- yt-dlp, ffmpeg, deno, and official add-ons can be updated on their own from Settings → Components & updates (backup, install, self-check, automatic rollback).
+
+## Building from source
+
+```sh
+./install.sh
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m tests.smoke
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m tests.test_v02
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m tests.test_v03
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m tests.test_v04
+.venv/bin/python -m tests.test_appimage    # + SWALE_APPIMAGE=<file> to test a built AppImage
+.venv/bin/python -m tests.test_windows_pkg # + SWALE_WIN_ZIP=<zip> SWALE_WIN_SETUP=<exe> to inspect Windows builds
+```
+
+**AUR bundle** (Arch / CachyOS):
+
+```sh
+packaging/aur/make-aur-bundle.sh        # -> ../swale-<ver>.tar.gz and ../swale-aur-<ver>/
+cd ../swale-aur-<ver> && makepkg -si
+```
+
+**AppImage** (built on Linux):
+
+```sh
+packaging/appimage/build-appimage.sh    # -> ../Swale-<ver>-x86_64.AppImage
+```
+
+**Windows** (also built on Linux; no Windows or Wine needed; downloads are pinned by SHA-256):
+
+```sh
+packaging/windows/build-windows.sh [outdir]
+# -> Swale-<ver>-windows-x86_64-portable.zip and Swale-<ver>-windows-x86_64-setup.exe
+```
+
+## Layout
+
+```
+swale/app.py                  main window, sidebar, tabs, first-run prompt
+swale/settings.py             ~/.config/swale/settings.json (+ migration)
+swale/paths.py                XDG / Known Folders, Swale-named defaults
+swale/platform/               linux.py (PipeWire/PulseAudio/MPRIS), windows.py (WASAPI loopback + Windows Media Session), wasapi_capture.py, shortcuts.py
+swale/core/                   queue_manager, error_parser, updater (yt-dlp), app_update (Swale),
+                              components (unified updater), site_helpers (Suno, page media),
+                              browser_login, recorder, tagger, converter, tools, audio
+swale/ui/                     one module per tab + update dialog
+swale/addons/loader.py        SwaleAddon base class + custom add-on discovery
+swale/addons/official/        official add-ons (tts = TTS & Ambience)
+packaging/                    swale.desktop, aur/ (PKGBUILD, make-aur-bundle.sh),
+                              appimage/ (build-appimage.sh, AppRun, AppStream metadata),
+                              swale.spec (PyInstaller), swale.iss (Inno Setup)
+```
+
+Update checks look at the `noxot13/swale` GitHub Releases (or `SWALE_GITHUB_REPO`).

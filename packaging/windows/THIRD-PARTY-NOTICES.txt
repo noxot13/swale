@@ -1,0 +1,19 @@
+Swale @VERSION@ for Windows - bundled third-party software
+==========================================================
+
+Swale itself is MIT licensed (LICENSE.txt). This package also contains:
+
+* Python @PY@ (python\) - Python Software Foundation License.
+  Build: python-build-standalone, https://github.com/astral-sh/python-build-standalone
+* Qt 6 via PySide6-Essentials 6.12.0 (python\Lib\site-packages\PySide6) - LGPL-3.0.
+  Unmodified Qt / PySide6 libraries; source: https://download.qt.io/official_releases/QtForPython/
+  You may replace these DLLs with your own builds.
+* numpy, cffi, pycparser, soundcard (WASAPI loopback), winrt-* (Windows Media Session),
+  typing_extensions - BSD / MIT style licences, see each package's *.dist-info folder.
+* FFmpeg @FFMPEG@ "essentials" build by gyan.dev (bin\ffmpeg.exe, ffprobe.exe, ffplay.exe) -
+  GPL-3.0 (see bin\licenses\ffmpeg-LICENSE.txt). Source: https://ffmpeg.org/download.html and
+  https://github.com/GyanD/codexffmpeg (build configuration in bin\licenses\ffmpeg-build-README.txt).
+* yt-dlp @YTDLP@ (bin\yt-dlp.exe) - The Unlicense. https://github.com/yt-dlp/yt-dlp
+* Deno @DENO@ (bin\deno.exe) - MIT. https://github.com/denoland/deno
+* Swale.exe launcher - built from packaging/windows/launcher.c with mingw-w64.
+* Installer made with NSIS (zlib licence), https://nsis.sourceforge.io

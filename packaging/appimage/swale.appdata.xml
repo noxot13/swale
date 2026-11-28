@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>swale</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Swale</name>
+  <summary>A calm media toolkit: download, record, convert</summary>
+  <description>
+    <p>Swale downloads audio and video with yt-dlp, records system audio into tagged tracks,
+    converts and shrinks media while keeping cover art, and can add offline text-to-speech
+    with ambience as an optional add-on.</p>
+  </description>
+  <launchable type="desktop-id">swale.desktop</launchable>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Audio</category>
+    <category>Video</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

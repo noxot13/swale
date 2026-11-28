@@ -1,0 +1,28 @@
+#include <winver.h>
+1 ICON "swale.ico"
+1 24 "swale.manifest"
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     @V1@,@V2@,@V3@,0
+PRODUCTVERSION  @V1@,@V2@,@V3@,0
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName",      "Swale"
+      VALUE "FileDescription",  "Swale media toolkit"
+      VALUE "FileVersion",      "@VERSION@"
+      VALUE "InternalName",     "Swale"
+      VALUE "LegalCopyright",   "MIT License"
+      VALUE "OriginalFilename", "Swale.exe"
+      VALUE "ProductName",      "Swale"
+      VALUE "ProductVersion",   "@VERSION@"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

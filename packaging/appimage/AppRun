@@ -1,0 +1,9 @@
+#!/bin/sh
+# Swale AppImage entry point.
+# The bundled Python and Qt find their own libraries through RPATH/RUNPATH, so
+# nothing like LD_LIBRARY_PATH or PYTHONHOME is exported here: tools Swale starts
+# (ffmpeg, yt-dlp, ffplay, pip for add-ons) see the same environment you have.
+HERE="$(dirname "$(readlink -f "$0")")"
+export APPDIR="${APPDIR:-$HERE}"
+# -I: ignore PYTHONPATH / user site-packages so a system Python can't leak in.
+exec "$HERE/usr/python/bin/python3" -I -m swale "$@"

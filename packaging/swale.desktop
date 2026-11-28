@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Swale
+GenericName=Media Toolkit
+Comment=Download, record and convert audio & video
+Exec=swale %U
+Icon=swale
+Terminal=false
+Categories=AudioVideo;Audio;Video;
+Keywords=youtube;yt-dlp;mp3;download;record;convert;
+StartupWMClass=swale

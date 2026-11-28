@@ -1,0 +1,206 @@
+"""Base class for official add-ons: a tab plus an on-demand runtime.
+
+Runtime Python packages go to   <data>/swale/addons/<id>/pylib   (pip --target),
+large model files go to         <data>/swale/models/<...>.
+Removing an add-on deletes both, so Swale's own install is never touched.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from swale import __version__
+from swale.addons.loader import SwaleAddon
+from swale.paths import addon_runtime_dir
+from swale.platform.base import console_python
+from swale.platform.pkg import install_hint
+from swale.platform.base import popen_flags
+
+Progress = Callable[[float, str], None]   # percent (0-100), status text
+Log = Callable[[str], None]
+
+
+class InstallCancelled(Exception):
+    pass
+
+
+@dataclass
+class ModelFile:
+    url: str
+    path: Path
+    approx_bytes: int
+    min_bytes: int = 1024
+
+
+class OfficialAddon(SwaleAddon):
+    id: str = "addon"
+    size_text: str = ""
+    # pip requirement groups; each entry is (requirements, extra pip args)
+    pip_groups: list[tuple[list[str], list[str]]] = []
+    import_check: str = ""        # module that proves the runtime is present
+
+    # ---- locations ----------------------------------------------------------
+    @property
+    def runtime_dir(self) -> Path:
+        return addon_runtime_dir(self.id)
+
+    @property
+    def pylib(self) -> Path:
+        return self.runtime_dir / "pylib"
+
+    def model_files(self) -> list[ModelFile]:
+        return []
+
+    # ---- state --------------------------------------------------------------
+    @property
+    def _py_marker(self) -> Path:
+        return self.pylib / ".swale-python"
+
+    @staticmethod
+    def _py_tag() -> str:
+        return f"{sys.version_info.major}.{sys.version_info.minor}"
+
+    def runtime_stale(self) -> bool:
+        """True when the packages were installed for a different Python version
+        (e.g. after a system Python upgrade) and must be reinstalled."""
+        try:
+            return self._py_marker.read_text().strip() != self._py_tag()
+        except OSError:
+            return False
+
+    def runtime_installed(self) -> bool:
+        return (bool(self.import_check) and (self.pylib / self.import_check).exists()
+                and not self.runtime_stale())
+
+    def models_installed(self) -> bool:
+        return all(m.path.exists() and m.path.stat().st_size >= m.min_bytes for m in self.model_files())
+
+    def is_installed(self) -> bool:
+        return self.runtime_installed() and self.models_installed()
+
+    def activate(self) -> None:
+        """Make the add-on's packages importable."""
+        p = str(self.pylib)
+        if self.pylib.exists() and p not in sys.path:
+            sys.path.insert(0, p)
+
+    def deactivate(self) -> None:
+        p = str(self.pylib)
+        while p in sys.path:
+            sys.path.remove(p)
+
+    # ---- install / remove ---------------------------------------------------
+    def install(self, progress: Progress, log: Log, cancel: threading.Event) -> None:
+        total_model = sum(m.approx_bytes for m in self.model_files()) or 1
+        pip_share = 25.0 if not self.runtime_installed() else 0.0
+        if pip_share:
+            progress(1, "Installing Python packages…")
+            if self.runtime_stale():
+                log("Python was updated - reinstalling the add-on's packages.")
+                self.deactivate()
+                shutil.rmtree(self.pylib, ignore_errors=True)
+            self._pip_install(log, cancel)
+            self._py_marker.write_text(self._py_tag())
+            progress(pip_share, "Python packages installed")
+        done_bytes = 0
+        for m in self.model_files():
+            if cancel.is_set():
+                raise InstallCancelled()
+            if m.path.exists() and m.path.stat().st_size >= m.min_bytes:
+                done_bytes += m.approx_bytes
+                continue
+            name = m.path.name
+
+            def cb(n, _base=done_bytes, _name=name):
+                pct = pip_share + (100 - pip_share) * min(1.0, (_base + n) / total_model)
+                progress(pct, f"Downloading {_name}… {n / 1e6:.0f} MB")
+            self._download(m, cb, cancel, log)
+            done_bytes += m.approx_bytes
+        self.activate()
+        progress(100, "Installed")
+
+    def remove(self) -> None:
+        self.deactivate()
+        shutil.rmtree(self.runtime_dir, ignore_errors=True)
+        for m in self.model_files():
+            m.path.unlink(missing_ok=True)
+            Path(str(m.path) + ".part").unlink(missing_ok=True)
+            try:
+                m.path.parent.rmdir()
+            except OSError:
+                pass
+
+    # ---- helpers --------------------------------------------------------------
+    def _pip_install(self, log: Log, cancel: threading.Event) -> None:
+        self.pylib.mkdir(parents=True, exist_ok=True)
+        py = console_python()
+        if getattr(sys, "frozen", False):
+            raise RuntimeError("This Swale build can't install Python packages. Please use the full "
+                               "installer build of Swale for add-ons.")
+        for reqs, extra in self.pip_groups:
+            base = [py, "-m", "pip", "install", "--target", str(self.pylib), "--upgrade",
+                    "--disable-pip-version-check", "--no-warn-script-location", "--no-input", *extra, *reqs]
+            rc, out = self._run(base, log, cancel)
+            if rc != 0 and "externally-managed" in out:
+                # --target never touches the system site-packages, so this is safe.
+                rc, out = self._run(base[:4] + ["--break-system-packages"] + base[4:], log, cancel)
+            if rc != 0:
+                if "No module named pip" in out:
+                    raise RuntimeError("pip isn't available for this Python. Install it "
+                                       f"({install_hint('python-pip')}) and try again.")
+                raise RuntimeError("Installing Python packages failed - see the log for details.")
+
+    @staticmethod
+    def _run(cmd: list[str], log: Log, cancel: threading.Event) -> tuple[int, str]:
+        log("$ " + " ".join(cmd))
+        env = dict(os.environ, PIP_DISABLE_PIP_VERSION_CHECK="1", PYTHONNOUSERSITE="1")
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             errors="replace", env=env, **popen_flags())
+        lines: list[str] = []
+        for line in p.stdout:  # type: ignore[union-attr]
+            line = line.rstrip()
+            lines.append(line)
+            if line:
+                log(line)
+            if cancel.is_set():
+                p.terminate()
+                p.wait()
+                raise InstallCancelled()
+        return p.wait(), "\n".join(lines[-80:])
+
+    @staticmethod
+    def _download(m: ModelFile, cb, cancel: threading.Event, log: Log) -> None:
+        m.path.parent.mkdir(parents=True, exist_ok=True)
+        part = Path(str(m.path) + ".part")
+        have = part.stat().st_size if part.exists() else 0
+        headers = {"User-Agent": f"Swale/{__version__}"}
+        if have:
+            headers["Range"] = f"bytes={have}-"
+        log(f"Downloading {m.url}" + (f" (resuming at {have / 1e6:.0f} MB)" if have else ""))
+        req = urllib.request.Request(m.url, headers=headers)
+        with urllib.request.urlopen(req, timeout=60) as r:
+            if have and r.status != 206:
+                have = 0  # server ignored the range: start over
+            total = int(r.headers.get("Content-Length") or 0) + have
+            with open(part, "ab" if have else "wb") as f:
+                n = have
+                while True:
+                    if cancel.is_set():
+                        raise InstallCancelled()
+                    chunk = r.read(1 << 20)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    n += len(chunk)
+                    cb(n)
+        size = part.stat().st_size
+        if (total and size != total) or size < m.min_bytes:
+            raise RuntimeError(f"{m.path.name} download looks incomplete ({size} bytes) - try again.")
+        os.replace(part, m.path)

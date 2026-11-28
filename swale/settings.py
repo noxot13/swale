@@ -1,0 +1,145 @@
+"""Tiny JSON settings store at ~/.config/swale/settings.json."""
+from __future__ import annotations
+
+import json
+import threading
+from pathlib import Path
+from typing import Any
+
+from swale.paths import config_dir, default_folders
+
+SETTINGS_VERSION = 3
+FOLDER_KEYS = ("dl_audio_dir", "dl_video_dir", "rec_dir", "conv_out_dir", "tts_out_dir")
+
+DEFAULTS: dict[str, Any] = {
+    "settings_version": SETTINGS_VERSION,
+    "window_geometry": None,
+    "last_tab": "Downloader",
+    "shortcut_prompted": False,
+    # Downloader
+    "dl_mode": "audio",
+    "dl_audio_quality": "mp3_320",   # shared format key, or "orig" (no re-encode)
+    "dl_video_quality": "best",
+    "dl_container": "mp4",     # mp4 | mkv | webm | original
+    "dl_fps": "",              # "" = any, else frame-rate cap
+    "dl_cookies": "none",
+    "dl_subtitles": False,
+    "dl_auto_subs": True,
+    "dl_delay_mode": "auto",   # auto | custom
+    "dl_delay": 3,
+    "dl_advanced_open": False,
+    "ytdlp_source": "auto",    # auto | system | managed
+    # Recorder
+    "rec_source": "",
+    "rec_format": "mp3_320",
+    "rec_split_mode": "title",  # title | silence | none
+    "rec_silence_db": -50,
+    "rec_silence_sec": 1.5,
+    "rec_min_track_sec": 5,
+    "rec_rate": 48000,
+    "rec_channels": 2,
+    "rec_tag": True,
+    # Converter
+    "conv_mode": "audio",      # audio | shrink | remux
+    "conv_format": "mp3_320",
+    "conv_shrink_preset": "balanced",
+    "conv_encoder": "auto",    # auto | gpu | cpu
+    "conv_remux_to": "mp4",
+    "conv_same_dir": False,
+    "conv_rate": 48000,        # 0 = keep original
+    "conv_channels": 2,
+    "conv_upscale_to": 1080,
+    "conv_crf": 0,             # 0 = preset
+    "conv_res": 0,             # 0 = preset, -1 = keep original, else short side
+    "conv_fps": 0,
+    "conv_vcodec": "h264",
+    "conv_speed": "medium",
+    "conv_acodec": "aac",      # aac | opus | mp3 | copy (keep original audio)
+    "conv_akbps": 320,
+    "conv_video_adv_open": False,
+    # Tools / updates
+    "appimage_launcher": True,   # AppImage: keep "Swale (AppImage)" in the app launcher
+    "playerctl_bundled": False,  # AppImage: use the playerctl copy that ships inside it
+    # Add-ons
+    "addons_enabled": [],
+}
+
+# v0.1 defaults that should move to the new Swale-named folders.
+_OLD_DEFAULT_TAILS = {
+    "dl_audio_dir": ("Music", "Downloads"),
+    "dl_video_dir": ("Videos", "Downloads"),
+    "rec_dir": ("Music", "Recordings"),
+    "conv_out_dir": ("Music", "Converted"),
+}
+
+
+class Settings:
+    def __init__(self, path: Path | None = None):
+        self.path = path or (config_dir() / "settings.json")
+        self._lock = threading.Lock()
+        self._data: dict[str, Any] = dict(DEFAULTS)
+        saved: dict[str, Any] = {}
+        try:
+            saved = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            saved = {}
+        self._data.update(saved)
+        dirty = self._migrate(saved)
+        # Folder defaults: look up the OS user folders once, only if missing.
+        missing = [k for k in FOLDER_KEYS if not self._data.get(k)]
+        if missing:
+            folders = default_folders()
+            for k in missing:
+                self._data[k] = folders[k]
+            dirty = True
+        if dirty:
+            try:
+                self.save()
+            except OSError:
+                pass
+
+    def _migrate(self, saved: dict) -> bool:
+        if not saved or int(saved.get("settings_version", 1)) >= SETTINGS_VERSION:
+            return False
+        if int(saved.get("settings_version", 1)) >= 2:          # v2 -> v3 (Swale 0.4)
+            q = str(saved.get("dl_audio_quality", ""))
+            if q.isdigit():
+                self._data["dl_audio_quality"] = f"mp3_{q}"
+            self._data["settings_version"] = SETTINGS_VERSION
+            return True
+        for key, tail in _OLD_DEFAULT_TAILS.items():
+            val = saved.get(key)
+            if val and Path(val).parts[-2:] == tail:
+                self._data[key] = ""  # re-derive the new Swale-named default
+        if saved.get("conv_out_dir", None) == "":
+            self._data["conv_same_dir"] = True
+        if "rec_split" in saved and not saved.get("rec_split"):
+            self._data["rec_split_mode"] = "none"
+        if isinstance(saved.get("last_tab"), int):
+            self._data["last_tab"] = "Downloader"
+        fmt = saved.get("conv_mp3_quality")
+        if fmt in ("320", "192", "128"):
+            self._data["conv_format"] = f"mp3_{fmt}"
+        if saved.get("conv_mode") == "mp3":
+            self._data["conv_mode"] = "audio"
+        q = str(saved.get("dl_audio_quality", ""))
+        if q.isdigit():
+            self._data["dl_audio_quality"] = f"mp3_{q}"
+        for k in ("rec_split", "rec_mpris_names", "conv_mp3_quality"):
+            self._data.pop(k, None)
+        self._data["settings_version"] = SETTINGS_VERSION
+        return True
+
+    def get(self, key: str, default: Any = None) -> Any:
+        v = self._data.get(key, DEFAULTS.get(key, default))
+        return default if v is None and default is not None else v
+
+    def set(self, key: str, value: Any) -> None:
+        with self._lock:
+            self._data[key] = value
+
+    def save(self) -> None:
+        with self._lock:
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self._data, indent=2), encoding="utf-8")
+            tmp.replace(self.path)

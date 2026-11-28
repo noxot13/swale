@@ -1,0 +1,37 @@
+# Python
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+*.whl
+
+# Tests / coverage / linters
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# TTS / Kokoro models and other large local data
+*.onnx
+voices-v1.0.bin
+models/
+
+# Packaging outputs (keep recipes under packaging/)
+*.AppImage
+*.AppImage.zsync
+*.exe
+
+# Editors / OS
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db

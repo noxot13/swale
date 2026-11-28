@@ -1,0 +1,32 @@
+# Maintainer: Swale contributors
+# Source is the GitHub Release asset. packaging/aur/make-aur-bundle.sh writes a
+# matching tarball and fills in the exact sha256sums (and .SRCINFO) for AUR submit.
+pkgname=swale
+pkgver=0.4.0
+pkgrel=1
+pkgdesc="Calm media toolkit: yt-dlp downloader, system-audio recorder, converter, optional offline TTS"
+url="https://github.com/noxot13/swale"
+arch=('any')
+license=('MIT')
+depends=('python' 'pyside6' 'ffmpeg' 'yt-dlp' 'deno' 'playerctl')
+optdepends=('python-pip: install optional add-ons such as TTS & Ambience'
+            'libpulse: parec capture'
+            'pipewire-pulse: PipeWire capture'
+            'libva-utils: check AMD/Intel GPU video encoding')
+makedepends=('python-build' 'python-installer' 'python-setuptools' 'python-wheel')
+source=("https://github.com/noxot13/swale/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "$pkgname-$pkgver"
+  python -m build --wheel --no-isolation
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  python -m installer --destdir="$pkgdir" dist/*.whl
+  install -Dm644 packaging/swale.desktop "$pkgdir/usr/share/applications/swale.desktop"
+  install -Dm644 swale/assets/swale.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/swale.svg"
+  install -Dm644 swale/assets/swale.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/swale.png"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

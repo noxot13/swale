@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1f3b2d"/>
+      <stop offset="1" stop-color="#12261d"/>
+    </linearGradient>
+    <linearGradient id="water" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#4fc3d9"/>
+      <stop offset="1" stop-color="#7be0c3"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
+  <!-- contour berms -->
+  <path d="M40 92 C 90 70, 166 70, 216 92" fill="none" stroke="#8bc34a" stroke-width="12" stroke-linecap="round" opacity="0.9"/>
+  <path d="M40 178 C 90 156, 166 156, 216 178" fill="none" stroke="#8bc34a" stroke-width="12" stroke-linecap="round" opacity="0.55"/>
+  <!-- the swale: water following the contour -->
+  <path d="M40 134 C 90 112, 166 112, 216 134" fill="none" stroke="url(#water)" stroke-width="18" stroke-linecap="round"/>
+  <!-- sprout -->
+  <path d="M128 88 C 128 64, 128 54, 128 44" stroke="#a5d66a" stroke-width="7" stroke-linecap="round"/>
+  <path d="M128 60 C 112 58, 102 48, 100 34 C 116 36, 126 44, 128 60 Z" fill="#a5d66a"/>
+  <path d="M128 54 C 144 52, 154 42, 156 28 C 140 30, 130 38, 128 54 Z" fill="#c5e88f"/>
+</svg>
