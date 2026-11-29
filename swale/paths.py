@@ -119,6 +119,7 @@ _WIN_FOLDERS = {  # Known Folder GUIDs
     "music": "{4BD8D571-6D19-48D3-BE97-422220080E43}",
     "videos": "{18989B1D-99B5-455B-841C-AB7C74E4DDFC}",
     "desktop": "{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}",
+    "pictures": "{33E28130-4E1E-4676-835A-98395C3BC3BB}",
 }
 
 
@@ -145,8 +146,8 @@ def _windows_known_folder(kind: str) -> Path | None:  # pragma: no cover - Windo
 
 
 def user_folder(kind: str) -> Path:
-    """kind: 'music' | 'videos' | 'desktop'."""
-    fallback = {"music": "Music", "videos": "Videos", "desktop": "Desktop"}[kind]
+    """kind: 'music' | 'videos' | 'desktop' | 'pictures'."""
+    fallback = {"music": "Music", "videos": "Videos", "desktop": "Desktop", "pictures": "Pictures"}[kind]
     p: Path | None = None
     if sys.platform == "win32":
         p = _windows_known_folder(kind)

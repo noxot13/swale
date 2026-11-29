@@ -110,7 +110,16 @@ class AddonCard(QWidget):
             return
         self.install()
 
+    def _ask_first(self) -> bool:
+        """Add-ons that need a choice before installing (AI Images: which ComfyUI) ask it here."""
+        ask = getattr(self.addon, "prepare_install", None)
+        if ask is None or getattr(self.addon, "_pending", None):
+            return True
+        return bool(ask(self))
+
     def install(self) -> None:
+        if not self._ask_first():
+            return
         self.job = _Job(self.addon)
         self.job.progress.connect(self._progress)
         self.job.log.connect(self.tab.raw.append)
@@ -222,7 +231,8 @@ class AddonsTab(QWidget):
         return man
 
     def confirm_remove(self, addon: OfficialAddon) -> bool:
-        r = QMessageBox.question(self, "Remove add-on",
+        text = getattr(addon, "remove_text", None)
+        r = QMessageBox.question(self, "Remove add-on", text() if callable(text) else
                                  f"Remove {addon.name}? Its downloaded files ({addon.size_text}) will be "
                                  "deleted. Your settings and presets are kept.")
         return r == QMessageBox.Yes

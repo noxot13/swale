@@ -50,19 +50,20 @@ def popen_flags() -> dict:
 CREATE_NO_WINDOW = 0x08000000
 
 
-def kill_tree(proc: subprocess.Popen) -> None:
+def kill_tree(proc: subprocess.Popen, force: bool = False) -> None:
     """Stop a child process *and* everything it started (yt-dlp -> ffmpeg, ...).
 
     POSIX: the child runs in its own session, so signal its whole process group.
     Windows: taskkill /T walks the process tree (yt-dlp.exe is a launcher process
     that starts a second copy of itself, so terminate() alone would leave it running).
+    ``force``: SIGKILL instead of SIGTERM on POSIX (Windows always forces).
     """
     if proc is None or proc.poll() is not None:
         return
     try:
         if sys.platform != "win32":
             import signal
-            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL if force else signal.SIGTERM)
             return
         r = subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True,
                            timeout=10, **popen_flags())

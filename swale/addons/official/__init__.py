@@ -23,7 +23,7 @@ from swale import __version__
 from swale.paths import addon_code_dir
 
 _HERE = Path(__file__).resolve().parent
-OFFICIAL_IDS = ("tts",)
+OFFICIAL_IDS = ("tts", "images")
 _state: dict[str, dict] = {}
 LOAD_ERRORS: list[str] = []
 
@@ -230,7 +230,13 @@ from swale.addons.official.base import OfficialAddon  # noqa: E402
 
 def official_addons() -> list[OfficialAddon]:
     from swale.addons.official.tts import TTSAmbienceAddon
-    return [TTSAmbienceAddon()]
+    out: list[OfficialAddon] = [TTSAmbienceAddon()]
+    try:
+        from swale.addons.official.images import AIImagesAddon
+        out.append(AIImagesAddon())
+    except Exception as e:  # noqa: BLE001 - one broken add-on never hides the others
+        LOAD_ERRORS.append(f"AI Images add-on couldn't load ({e}).")
+    return out
 
 
 __all__ = ["OfficialAddon", "official_addons", "addon_versions", "install_addon_package", "inspect_package",

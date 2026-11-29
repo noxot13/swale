@@ -901,7 +901,8 @@ def all_components(fetch_json=get_json, fetcher=download) -> list[Component]:
         from swale.addons.official import official_addons
         for a in official_addons():
             comps.append(AddonCodeComponent(a.id, a.name, fetch_json, fetcher))
-            comps.append(AddonRuntimeComponent(a, fetch_json, fetcher))
+            if a.pip_groups:            # AI Images runs ComfyUI's own Python - nothing pip-installed to track
+                comps.append(AddonRuntimeComponent(a, fetch_json, fetcher))
             if a.id == "tts":
                 comps.append(KokoroModelComponent(a, fetch_json, fetcher))
     except Exception:  # noqa: BLE001 - add-on trouble never hides the core components
