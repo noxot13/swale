@@ -52,6 +52,13 @@ class SwaleAddon:
     def on_close(self) -> None:
         """Called when Swale quits (stop threads, save state)."""
 
+    def notes_dir(self):  # -> Path | None
+        """Folder of Markdown pages (*.md) this add-on adds to Swale's manual (Notes).
+
+        Pages may start with front matter (title / order / summary) and use inline HTML and
+        <!-- windows --> / <!-- linux --> blocks; see swale.core.markdown. None = no pages."""
+        return None
+
 
 @dataclass
 class LoadResult:

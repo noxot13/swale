@@ -6,8 +6,10 @@ the (large) model files.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
+import sys
 import tempfile
 import threading
 from dataclasses import asdict, dataclass, field
@@ -407,11 +409,49 @@ def render_layer_preview(layer: Ambience, out_path: str, seconds: float = 10.0) 
 
 
 # ---- synthesis -----------------------------------------------------------------
+def process_memory() -> int:
+    """Resident memory of this process in bytes (0 if unknown)."""
+    try:
+        if sys.platform == "win32":  # pragma: no cover - Windows only
+            import ctypes
+            from ctypes import wintypes
+
+            class PMC(ctypes.Structure):
+                _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                            ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaNonPagedPoolUsage", ctypes.c_size_t), ("PagefileUsage", ctypes.c_size_t),
+                            ("PeakPagefileUsage", ctypes.c_size_t)]
+            c = PMC()
+            c.cb = ctypes.sizeof(PMC)
+            k32 = ctypes.WinDLL("kernel32")
+            psapi = ctypes.WinDLL("psapi")
+            if psapi.GetProcessMemoryInfo(k32.GetCurrentProcess(), ctypes.byref(c), c.cb):
+                return int(c.WorkingSetSize)
+            return 0
+        with open("/proc/self/statm") as f:
+            return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+    except (OSError, ValueError, AttributeError, IndexError):
+        return 0
+
+
+def human_bytes(n: int) -> str:
+    if n >= 950e6:
+        return f"{n / 1e9:.1f} GB"
+    return f"{max(1, round(n / 1e6))} MB"
+
+
 class KokoroEngine:
-    """Thin, cached wrapper around kokoro_onnx.Kokoro."""
+    """Thin, cached wrapper around kokoro_onnx.Kokoro.
+
+    The TTS tab's single "Start TTS engine (Kokoro)" / "Stop TTS engine (Kokoro)" button
+    loads it into memory and unloads it again (``get`` / ``unload``). Make audio and the
+    previews start it when it isn't running yet; closing Swale always unloads it."""
 
     _lock = threading.Lock()
     _instance = None
+    memory = 0                         # bytes the loaded model added to Swale's memory (approx.)
 
     def __init__(self):
         from kokoro_onnx import Kokoro  # imported lazily: only once the add-on is installed
@@ -421,8 +461,32 @@ class KokoroEngine:
     def get(cls) -> "KokoroEngine":
         with cls._lock:
             if cls._instance is None:
+                before = process_memory()
                 cls._instance = cls()
+                cls.memory = max(0, process_memory() - before)
             return cls._instance
+
+    @classmethod
+    def loaded(cls) -> bool:
+        return cls._instance is not None
+
+    @classmethod
+    def unload(cls) -> bool:
+        """Stop the engine: drop the model and give the memory back. True if it was running."""
+        with cls._lock:
+            was = cls._instance is not None
+            cls._instance = None
+            cls.memory = 0
+        if was:
+            import gc
+            gc.collect()
+        return was
+
+    @classmethod
+    def status_text(cls) -> str:
+        if not cls.loaded():
+            return "Stopped"
+        return f"Running · using {human_bytes(cls.memory)}" if cls.memory else "Running"
 
     def voices(self) -> list[str]:
         try:
@@ -434,8 +498,7 @@ class KokoroEngine:
     @classmethod
     def reset(cls) -> None:
         """Forget the loaded model (e.g. after the model folder changed)."""
-        with cls._lock:
-            cls._instance = None
+        cls.unload()
 
     def style_mix(self, mix: list[tuple[str, float]]):
         """Weighted blend of up to 4 voices (a plain voice name when there's just one)."""

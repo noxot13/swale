@@ -149,8 +149,11 @@ def install_addon_package(zip_path: str | Path, expect_id: str | None = None, ba
         with zipfile.ZipFile(zip_path) as zf:
             zf.extractall(root)
         ok, why = verify_addon_code(aid)
+        if ok:
+            ok, why = run_addon_selftest(aid)          # TTS: a short test clip with the new code
         if not ok:
-            raise PackageError(f"The {aid} add-on {man['version']} failed its self-check ({why}).")
+            raise PackageError(f"The {aid} add-on {man['version']} failed its self-check ({why}) - "
+                               f"the previous version was kept.")
     except Exception:
         shutil.rmtree(dest, ignore_errors=True)
         if old:
@@ -159,7 +162,36 @@ def install_addon_package(zip_path: str | Path, expect_id: str | None = None, ba
     finally:
         if old:
             shutil.rmtree(old, ignore_errors=True)
+    if comp is not None:
+        from swale.core.components import note_installed
+        note_installed(comp.id, man["version"])
     return man
+
+
+def run_addon_selftest(aid: str, timeout: float = 300) -> tuple[bool, str]:
+    """Run an installed official add-on's own self-test in a separate Python, with the code
+    Swale would use after a restart (TTS & Ambience: speak a short test clip). Skipped (ok)
+    when the add-on isn't installed or has no self-test."""
+    swale_root = str(Path(__import__("swale").__file__).resolve().parent.parent)
+    code = ("import sys, os, tempfile; sys.path.insert(0, %r)\n"
+            "import swale.addons.official as o\n"
+            "a = next((x for x in o.official_addons() if x.id == %r), None)\n"
+            "fn = getattr(a, 'selftest', None)\n"
+            "if a is None or fn is None or not a.is_installed():\n"
+            "    print('skipped'); raise SystemExit(0)\n"
+            "a.activate()\n"
+            "print(fn())\n") % (swale_root, aid)
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    env.pop("SWALE_NO_ADDON_OVERRIDE", None)
+    from swale.platform.base import console_python, popen_flags
+    try:
+        r = subprocess.run([console_python(), "-c", code], capture_output=True, text=True, timeout=timeout,
+                           env=env, **popen_flags())
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, f"test clip: {e}"
+    if r.returncode != 0:
+        return False, "test clip failed: " + (r.stderr.strip().splitlines() or ["no output"])[-1]
+    return True, (r.stdout.strip().splitlines() or [""])[-1]
 
 
 def verify_addon_code(aid: str) -> tuple[bool, str]:
@@ -202,4 +234,4 @@ def official_addons() -> list[OfficialAddon]:
 
 
 __all__ = ["OfficialAddon", "official_addons", "addon_versions", "install_addon_package", "inspect_package",
-           "verify_addon_code", "PackageError", "LOAD_ERRORS"]
+           "verify_addon_code", "run_addon_selftest", "PackageError", "LOAD_ERRORS"]

@@ -334,6 +334,15 @@ class TTSWidget(QWidget):
         root.setSpacing(12)
         root.addWidget(h1("TTS & Ambience"))
         root.addWidget(muted("Write or load a script, pick a voice, press Make audio. Everything runs offline."))
+        # One Start / Stop button for the Kokoro engine (loads the voice model into memory).
+        from swale.ui.engine_toggle import EngineToggle
+        self.engine_toggle = EngineToggle("TTS engine (Kokoro)", start=engine.KokoroEngine.get,
+                                          stop=engine.KokoroEngine.unload, is_running=engine.KokoroEngine.loaded,
+                                          status=engine.KokoroEngine.status_text)
+        self.engine_toggle.setToolTip("Loads the Kokoro voice model into memory (about 0.5-1 GB) or frees it "
+                                      "again. Make audio starts it by itself when needed; closing Swale "
+                                      "always stops it.")
+        root.addWidget(self.engine_toggle)
 
         # Script
         c, cl = card()
@@ -950,6 +959,9 @@ class TTSWidget(QWidget):
         if not self.script.toPlainText().strip():
             self.state.setText("Write or load a script first.")
             return
+        if self.engine_toggle.busy:
+            self.state.setText("Wait until the TTS engine has finished starting / stopping.")
+            return
         for amb in self.active_layers():
             if not amb.is_builtin and not Path(amb.path).exists():
                 QMessageBox.warning(self, "TTS & Ambience", f"The ambience file can't be found:\n{amb.path}")
@@ -967,6 +979,12 @@ class TTSWidget(QWidget):
 
     def _on_done(self, path: str) -> None:
         self.last_output = path
+        self.engine_toggle.refresh()
+        try:   # a finished render proves an add-on / Kokoro update works (its backup can go later)
+            from swale.core.components import note_success
+            note_success("runtime-tts", "addon-tts")
+        except Exception:  # noqa: BLE001
+            pass
         self.btn_make.setEnabled(True)
         self.btn_cancel.setEnabled(False)
         self.btn_play.setEnabled(True)
@@ -974,6 +992,7 @@ class TTSWidget(QWidget):
         self.state.setText(f"Saved {Path(path).name}")
 
     def _on_failed(self, msg: str) -> None:
+        self.engine_toggle.refresh()
         self.btn_make.setEnabled(True)
         self.btn_cancel.setEnabled(False)
         self._busy(False)
@@ -1071,6 +1090,7 @@ class TTSWidget(QWidget):
         return [ffplay, "-nodisp", "-autoexit", "-loglevel", "quiet", path] if ffplay else None
 
     def _play_preview(self, path: str) -> None:
+        self.engine_toggle.refresh()
         owner = self._preview_owner or self.btn_preview
         self._reset_preview_buttons()
         if self.preview_playing:
@@ -1115,6 +1135,7 @@ class TTSWidget(QWidget):
         self.state.setText("Preview stopped")
 
     def shutdown(self) -> None:
+        self.engine_toggle.shutdown()          # never leave Kokoro loaded
         self.prune_empty_rows(keep_current=False)
         self.save_pronunciations()
         self.store_settings()

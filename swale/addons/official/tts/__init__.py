@@ -72,6 +72,32 @@ class TTSAmbienceAddon(OfficialAddon):
         models.clear_cache()
         engine.KokoroEngine.reset()
 
+    def selftest(self) -> str:
+        """Speak a short test clip with the installed runtime + model (run after every add-on
+        or Kokoro runtime update; a failure makes Swale roll the update back)."""
+        import tempfile
+
+        import numpy as np
+        import soundfile as sf
+        from kokoro_onnx import Kokoro
+        from .voices import DEFAULT_VOICE, lang_for_voice
+        k = Kokoro(str(engine.model_path()), str(engine.voices_path()))
+        samples, sr = k.create("This is a short Swale test clip.", voice=DEFAULT_VOICE, speed=1.0,
+                               lang=lang_for_voice(DEFAULT_VOICE))
+        samples = np.asarray(samples, dtype="float32").reshape(-1)
+        secs = len(samples) / float(sr or 1)
+        if secs < 0.5 or float(np.abs(samples).max(initial=0.0)) < 0.01:
+            raise RuntimeError(f"the test clip came out empty ({secs:.2f} s)")
+        with tempfile.TemporaryDirectory(prefix="swale-tts-test-") as td:
+            out = Path(td) / "test.wav"
+            sf.write(str(out), samples, sr)
+            if out.stat().st_size < 1000:
+                raise RuntimeError("the test clip couldn't be written")
+        return f"test clip OK ({secs:.1f} s)"
+
+    def on_close(self) -> None:
+        engine.KokoroEngine.unload()
+
     def create_widget(self, ctx):
         from .widget import TTSWidget
         self.activate()

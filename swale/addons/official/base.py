@@ -58,6 +58,23 @@ class OfficialAddon(SwaleAddon):
     def model_files(self) -> list[ModelFile]:
         return []
 
+    # ---- hooks for add-ons (TTS now; e.g. an AI Images add-on later) ------------------------
+    def notes_dir(self) -> Path | None:
+        """Manual pages: a ``notes/`` folder of *.md files next to the add-on's code (shown in
+        Notes → Open notes while the add-on is installed)."""
+        import inspect
+        try:
+            d = Path(inspect.getfile(type(self))).with_name("notes")
+        except (TypeError, OSError):
+            return None
+        return d if d.is_dir() else None
+
+    def selftest(self) -> str:
+        """Do one small piece of real work after an update (e.g. speak / render a test clip) and
+        return a short description; raise to make Swale roll the update back. Runs in a separate
+        Python after ``activate()``. The default has nothing to test."""
+        return "no self-test"
+
     # ---- state --------------------------------------------------------------
     @property
     def _py_marker(self) -> Path:
