@@ -145,7 +145,8 @@ def main() -> int:  # noqa: C901
         side = win.nav.parentWidget()
         side_btns = [b.text() for b in side.findChildren(QPushButton)]
         assert side_btns == [], side_btns
-        assert win.notes.findChildren(QPushButton) == []
+        # 0.5.0: the Notes tab has exactly one button - Open notes (the manual opens in the browser)
+        assert [b.text() for b in win.notes.findChildren(QPushButton)] == ["Open notes"]
         assert not hasattr(win, "btn_shortcut") and not hasattr(win.notes, "btn_update")
         assert "⚙" in win.nav.item(t.index("Settings")).text()
         assert win.show_tab("Settings") and win.stack.currentWidget().widget() is win.settings_tab

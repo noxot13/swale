@@ -91,16 +91,16 @@ def main() -> int:  # noqa: C901
     V = swale.__version__
 
     # ------------------------------------------------------------------ version
-    @check("version 0.4.0: package, pyproject, PKGBUILD, Inno Setup, TTS add-on manifest")
+    @check(f"version {V}: package, pyproject, PKGBUILD, Inno Setup, TTS add-on manifest")
     def _():
-        assert V == "0.4.0"
+        assert tuple(int(x) for x in V.split(".")) >= (0, 4, 0)
         assert swale.GITHUB_REPO == "noxot13/swale"
         assert f'version = "{V}"' in (ROOT / "pyproject.toml").read_text()
         assert f"pkgver={V}" in (ROOT / "packaging/aur/PKGBUILD").read_text()
         assert f'#define AppVersion "{V}"' in (ROOT / "packaging/swale.iss").read_text()
         man = json.loads((ROOT / "swale/addons/official/tts/addon.json").read_text())
-        assert man["id"] == "tts" and man["min_swale"] == "0.4.0"
-        assert '"swale.addons.official.tts" = ["addon.json"]' in (ROOT / "pyproject.toml").read_text()
+        assert man["id"] == "tts" and man["min_swale"] in ("0.4.0", "0.5.0")
+        assert '"swale.addons.official.tts" = ["addon.json"' in (ROOT / "pyproject.toml").read_text()
         return f"core {V}, shipped TTS add-on {man['version']}"
 
     # ------------------------------------------------------------------ formats
@@ -458,7 +458,7 @@ def main() -> int:  # noqa: C901
         p = TMP / "old.json"
         p.write_text(json.dumps({"settings_version": 2, "dl_audio_quality": "192", "conv_format": "flac"}))
         s = Settings(p)
-        assert SETTINGS_VERSION == 3 and s.get("settings_version") == 3
+        assert SETTINGS_VERSION >= 3 and s.get("settings_version") == SETTINGS_VERSION
         assert s.get("dl_audio_quality") == "mp3_192" and s.get("conv_format") == "flac"
         assert s.get("appimage_launcher") is True and s.get("playerctl_bundled") is False
         return "ok"
@@ -700,7 +700,7 @@ def main() -> int:  # noqa: C901
     from swale.addons import official
     from swale.paths import addon_code_dir
 
-    def make_pkg(version, *, aid="tts", min_swale="0.4.0", broken=False, unsafe=False, name=None):
+    def make_pkg(version, *, aid="tts", min_swale="0.5.0", broken=False, unsafe=False, name=None):
         z = TMP / (name or f"swale-addon-{aid}-{version}.zip")
         src = ROOT / "swale/addons/official/tts"
         with zipfile.ZipFile(z, "w") as zf:
@@ -728,21 +728,21 @@ def main() -> int:  # noqa: C901
                 raise AssertionError(f"accepted {bad.name}")
             except official.PackageError as e:
                 assert why in str(e), e
-        z = make_pkg("0.4.5")
+        z = make_pkg("0.5.5")
         man = official.install_addon_package(z)
-        assert man["version"] == "0.4.5" and (addon_code_dir() / "tts/addon.json").exists()
+        assert man["version"] == "0.5.5" and (addon_code_dir() / "tts/addon.json").exists()
         v = official.addon_versions()["tts"]
-        assert v["active"] == "0.4.5" and v["restart_needed"] and v["running"] == v["bundled"]
+        assert v["active"] == "0.5.5" and v["restart_needed"] and v["running"] == v["bundled"]
         ok, out = official.verify_addon_code("tts")
-        assert ok and out == "0.4.5 override", out
+        assert ok and out == "0.5.5 override", out
         # a broken package is rolled back to the working one
         try:
-            official.install_addon_package(make_pkg("0.4.6", broken=True))
+            official.install_addon_package(make_pkg("0.5.6", broken=True))
             raise AssertionError("broken add-on accepted")
         except official.PackageError as e:
             assert "self-check" in str(e)
-        assert json.loads((addon_code_dir() / "tts/addon.json").read_text())["version"] == "0.4.5"
-        return "0.4.5 installed; broken 0.4.6 refused and rolled back"
+        assert json.loads((addon_code_dir() / "tts/addon.json").read_text())["version"] == "0.5.5"
+        return "0.5.5 installed; broken 0.5.6 refused and rolled back"
 
     @check("add-on override: newer package is imported at start-up, a broken one falls back to the shipped copy")
     def _():
@@ -750,7 +750,7 @@ def main() -> int:  # noqa: C901
                 "print(o.addon_versions()['tts']['running'], t.TTSAmbienceAddon.version, t.__file__, o.LOAD_ERRORS)")
         r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=str(ROOT),
                            env=dict(os.environ, PYTHONPATH=str(ROOT)))
-        assert r.returncode == 0 and r.stdout.startswith("0.4.5 0.4.5 " + str(addon_code_dir())), (r.stdout,
+        assert r.returncode == 0 and r.stdout.startswith("0.5.5 0.5.5 " + str(addon_code_dir())), (r.stdout,
                                                                                                     r.stderr[-800:])
         # damage the installed copy -> Swale still starts with the shipped add-on
         (addon_code_dir() / "tts/engine.py").write_text("raise RuntimeError('damaged')\n")
@@ -767,26 +767,26 @@ def main() -> int:  # noqa: C901
         for p in c.backups():
             shutil.rmtree(p)
         shutil.rmtree(addon_code_dir() / "tts", ignore_errors=True)
-        official.install_addon_package(make_pkg("0.4.5"))
-        official.install_addon_package(make_pkg("0.4.7"))          # backs up 0.4.5
-        assert c.current()[0] == "0.4.7" and c.backup_version() == "0.4.5", (c.current(), c.backup_version())
+        official.install_addon_package(make_pkg("0.5.5"))
+        official.install_addon_package(make_pkg("0.5.7"))          # backs up 0.5.5
+        assert c.current()[0] == "0.5.7" and c.backup_version() == "0.5.5", (c.current(), c.backup_version())
         msg = c.rollback()
-        assert c.current()[0] == "0.4.5" and "restart" in msg.lower(), msg
+        assert c.current()[0] == "0.5.5" and "restart" in msg.lower(), msg
         for p in c.backups():
             shutil.rmtree(p)
         msg = c.rollback()
         assert "shipped copy" in msg and not (addon_code_dir() / "tts").exists()
         assert c.current() == (official.addon_versions()["tts"]["bundled"], "shipped with Swale")
-        return "0.4.7 -> 0.4.5 -> shipped"
+        return "0.5.7 -> 0.5.5 -> shipped"
 
     @check("Add-ons tab: Install add-on package… installs a file and shows the pending version")
     def _():
         from swale.settings import Settings
         from swale.ui.addons_tab import AddonsTab
         t = AddonsTab(Settings(TMP / "addons.json"), QStatusBar())
-        man = t.install_package(str(make_pkg("0.4.5")))
+        man = t.install_package(str(make_pkg("0.5.5")))
         assert man and "restart Swale" in t.pkg_state.text()
-        assert "→ v0.4.5 after restart" in t.cards["tts"].ver.text(), t.cards["tts"].ver.text()
+        assert "→ v0.5.5 after restart" in t.cards["tts"].ver.text(), t.cards["tts"].ver.text()
         assert t.install_package(str(make_pkg("9.0.0", min_swale="99.0", name="x.zip"))) is None
         assert "Not installed" in t.pkg_state.text()
         shutil.rmtree(addon_code_dir() / "tts", ignore_errors=True)
@@ -826,8 +826,8 @@ def main() -> int:  # noqa: C901
                 "2160p", "Suno", "Sign in with Firefox (Swale profile)", "Forget sign-in", "short side",
                 "Phone · 720p", "Phone · 1080p", "Lanczos", "Keep original audio", "AAC 320 kbps", "320 kbps",
                 "CRF", "HEVC", "AV1", "MP4 or MKV", "Components &amp; updates", "Check all", "Roll back",
-                "Swale (AppImage)", "playerctl", "Install add-on package", "Delta 0.5-4 Hz", "Theta 4-8 Hz",
-                "Alpha 8-13 Hz", "Beta 13-30 Hz", "Gamma 30-40 Hz", "Pink noise", "Brown noise",
+                "Swale (AppImage)", "playerctl", "Install add-on package", "Delta", "0.5-4 Hz", "Theta", "4-8 Hz",
+                "Alpha", "8-13 Hz", "Beta", "13-30 Hz", "Gamma", "30-40 Hz", "Pink noise", "Brown noise",
                 "Binaural beats need headphones"]
         missing = [n for n in need if n.lower() not in low]
         assert not missing, missing

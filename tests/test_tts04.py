@@ -105,9 +105,9 @@ def main() -> int:  # noqa: C901
     w.show()
     app.processEvents()
 
-    @check("manifest 0.4.0 (min_swale 0.4.0)")
+    @check("manifest 0.5.0 (min_swale 0.5.0)")
     def _():
-        assert man["version"] == "0.4.0" and man["min_swale"] == "0.4.0"
+        assert man["version"] == "0.5.0" and man["min_swale"] == "0.5.0"
 
     @check("Voice 2 defaults to af_bella; solo Preview 1-4 sit beside the mix Preview, only with 2+ voices")
     def _():

@@ -3,6 +3,8 @@
     QT_QPA_PLATFORM=offscreen python -m tests.test_windows_pkg
     SWALE_WIN_ZIP=<portable.zip> SWALE_WIN_SETUP=<setup.exe> python -m tests.test_windows_pkg
 
+(0.5.0 ships the setup .exe only; build with PORTABLE_ZIP=1 to get the zip these checks inspect.)
+
 The Windows code paths are exercised by simulating ``sys.platform == "win32"`` and with
 fake ``soundcard`` / ``winrt`` modules; the real WASAPI capture helper runs as a child
 process with the fake soundcard and feeds the real recorder pipeline. The built zip /
@@ -462,8 +464,12 @@ def main() -> int:  # noqa: C901
             assert s not in w, s
         assert notes_html("linux") == NOTES and "PipeWire" in NOTES
         with as_windows():
+            from PySide6.QtWidgets import QPushButton
             tab = NotesTab()
-            assert "WASAPI" in tab.browser.toPlainText()
+            assert [b.text() for b in tab.findChildren(QPushButton)] == ["Open notes"]
+        from swale.core import manual
+        page = manual.page_html("win32", addon_dirs=[])
+        assert "WASAPI" in page and "PipeWire" not in page and "Notes · works offline · Windows" in page
         hint = install_hint("ffmpeg", platform="win32")
         assert "bin folder" in hint and "sudo" not in hint
         assert "pip" in install_hint("python-pip", platform="win32")

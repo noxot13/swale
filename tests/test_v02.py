@@ -362,7 +362,7 @@ print('SWALE|  50.0%|1.0MiB/s|00:01'); print('[download] Destination: /tmp/' + u
                   "flac": ("flac", None), "wav": ("pcm_s16le", None), "opus": ("opus", None), "m4a": ("aac", None)}
         assert all(k in FORMATS for k in expect) and list(FORMATS)[0] == "mp3_320"
         labels = [v[0] for v in FORMATS.values()]
-        assert labels[0] == "MP3 — 320 kbps (best)" and "Opus (OGG) — 128 kbps" in labels and "AAC (M4A) — 256 kbps" in labels
+        assert labels[0] == "MP3 — 320 kbps" and not any("(best)" in l or "(small" in l for l in labels) and "Opus (OGG) — 128 kbps" in labels and "AAC (M4A) — 256 kbps" in labels
         got = []
         for fmt, (codec, br) in expect.items():
             files, _ = run_rec(RecorderConfig(out_dir=str(TMP / f"rf_{fmt}"), fmt=fmt, split_mode="none",

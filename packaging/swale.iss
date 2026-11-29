@@ -1,7 +1,7 @@
 ; Draft Inno Setup script for Swale on Windows.
 ; Build the PyInstaller folder first (dist\swale), then: iscc packaging\swale.iss
 #define AppName "Swale"
-#define AppVersion "0.4.0"
+#define AppVersion "0.5.0"
 #define AppExe "swale.exe"
 
 [Setup]
