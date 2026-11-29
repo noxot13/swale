@@ -16,7 +16,8 @@ from pathlib import Path
 
 import pefile
 
-KEEP_PYD = {"QtCore", "QtGui", "QtWidgets", "QtSvg", "QtSvgWidgets", "QtMultimedia"}
+KEEP_PYD = {"QtCore", "QtGui", "QtWidgets", "QtSvg", "QtSvgWidgets", "QtMultimedia",
+            "QtNetwork"}   # the QtMultimedia binding imports QtNetwork
 KEEP_PLUGINS = {
     "platforms": {"qwindows.dll", "qoffscreen.dll", "qminimal.dll"},
     "styles": None,
@@ -35,6 +36,7 @@ SYSTEM = {
     "mf", "mfreadwrite", "avrt", "ksuser", "msimg32", "usp10", "dbghelp", "normaliz", "runtimeobject",
     "coremessaging", "windowscodecs", "d3dcompiler_47", "mscms",
     "avicap32", "wldap32", "bcryptprimitives", "ntdll", "synchronization", "mfuuid", "strmiids",
+    "dxva2", "evr",   # DirectX video acceleration (Qt FFmpeg media plugin)
     "icuuc", "icuin", "icu",   # system ICU, part of Windows 10 1703+ / 11
 }
 

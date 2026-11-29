@@ -190,6 +190,7 @@ def main() -> int:
             assert (qt / "plugins/wayland-shell-integration").is_dir()
             assert "libQt6Multimedia.so.6" in libs and (qt / "plugins/multimedia/libffmpegmediaplugin.so").exists()
             assert (sp / "PySide6/QtMultimedia.abi3.so").exists()
+            assert (sp / "PySide6/QtNetwork.abi3.so").exists(), "QtMultimedia's binding imports QtNetwork"
             assert (qt / "plugins/imageformats/libqgif.so").exists() and (qt / "plugins/imageformats/libqwebp.so").exists()
             assert (sp / "PIL").is_dir() and (sp / "pillow_heif").is_dir()
             assert (sp / "pip").is_dir()
@@ -324,6 +325,38 @@ def main() -> int:
             assert f"VERSION {V}" in out and str(root) in re.search(r"PYSIDE (.*)", out).group(1)
             assert "METHOD appimage" in out and "TTS False" in out
             return f"tabs={tabs}; " + re.search(r"PY (\S+)", out).group(0)
+
+        @check("GIF preview + Images section in the AppImage's own Python: QtMultimedia decodes frames, Pillow writes HEIC / AVIF / WebP")
+        def _():
+            clip = TMP / "clip.mp4"
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=10",
+                            "-t", "2", "-pix_fmt", "yuv420p", str(clip)], check=True, timeout=60)
+            mm = TMP / "mm.py"
+            mm.write_text(textwrap.dedent(f'''
+                from PySide6.QtWidgets import QApplication
+                from PySide6.QtCore import QUrl, QTimer
+                from PySide6.QtMultimedia import QMediaPlayer, QVideoSink
+                app = QApplication([])
+                p = QMediaPlayer(); s = QVideoSink(); p.setVideoSink(s); got = []
+                s.videoFrameChanged.connect(lambda f: got.append(f.toImage().width()))
+                p.mediaStatusChanged.connect(lambda st: p.pause() if st == QMediaPlayer.MediaStatus.LoadedMedia else None)
+                p.setSource(QUrl.fromLocalFile({str(clip)!r}))
+                QTimer.singleShot(4000, app.quit); app.exec()
+                print("FRAMES", len(got), got[:1], "DUR", p.duration())
+                import swale.core.imageconv as ic, swale.ui.gif_section as gs
+                print("CAPS", sorted(k for k, v in ic.capabilities().items() if v[0]), "PLAYER", gs.HAVE_MULTIMEDIA)
+            '''))
+            r = subprocess.run([str(apy), "-I", str(mm)], capture_output=True, text=True, timeout=120,
+                               env=clean_env(h, QT_QPA_PLATFORM="offscreen", APPDIR=str(root)))
+            out = r.stdout
+            assert r.returncode == 0, r.stdout + r.stderr[-2000:]
+            m = re.search(r"FRAMES (\d+) \[(\d+)\] DUR (\d+)", out)
+            assert m and int(m.group(1)) >= 1 and m.group(2) == "320" and int(m.group(3)) >= 1900, out
+            caps = eval(re.search(r"CAPS (\[.*?\])", out).group(1))  # noqa: S307 - our own output
+            for f in ("png", "jpg", "webp", "avif", "heic", "bmp", "tiff", "ico", "gif"):
+                assert f in caps, (f, caps)
+            assert "PLAYER True" in out, out
+            return f"{m.group(1)} frame(s) 320 px, {m.group(3)} ms; formats {len(caps)}"
 
         if os.environ.get("SWALE_APPIMAGE_ADDON") and os.environ.get("SWALE_KOKORO_DIR"):
             @check("TTS add-on installs inside the AppImage with its bundled pip (model reused from ~/TTS), then renders speech + ambience")

@@ -660,7 +660,7 @@ def main() -> int:  # noqa: C901
                          "plugins/platforms/qwindows.dll", "plugins/styles/qmodernwindowsstyle.dll",
                          "plugins/imageformats/qsvg.dll", "plugins/imageformats/qjpeg.dll",
                          "plugins/iconengines/qsvgicon.dll", "pyside6.abi3.dll",
-                         "QtMultimedia.pyd", "Qt6Multimedia.dll",
+                         "QtMultimedia.pyd", "Qt6Multimedia.dll", "QtNetwork.pyd", "Qt6Network.dll",
                          "plugins/multimedia/ffmpegmediaplugin.dll"):
                 assert need in have, need
             sp = f"{top}/python/Lib/site-packages/"

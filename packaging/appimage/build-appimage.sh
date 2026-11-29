@@ -5,8 +5,10 @@
 #
 # What goes in (all pinned, all checksum-verified):
 #   * portable CPython from python-build-standalone (needs glibc >= 2.17)
-#   * PySide6-Essentials manylinux wheel, trimmed to what Swale uses
-#     (QtCore / QtGui / QtWidgets / QtSvg / QtDBus + xcb, wayland, offscreen platform plugins)
+#   * PySide6-Essentials + PySide6-Addons manylinux wheels, trimmed to what Swale uses
+#     (QtCore / QtGui / QtWidgets / QtSvg / QtDBus / QtMultimedia + its FFmpeg plugin,
+#     xcb, wayland, offscreen platform plugins)
+#   * Pillow + pillow-heif wheels for the Converter's Images section
 #   * the xcb-util libraries Qt's xcb plugin needs, taken from Ubuntu 22.04 so they
 #     only need an old glibc (libxcb-cursor0 is missing on many desktops)
 #   * the static type2 AppImage runtime + appimagetool
@@ -108,14 +110,15 @@ from pathlib import Path
 sp, pyroot = Path(sys.argv[1]), Path(sys.argv[2])
 ps = sp / "PySide6"; qt = ps / "Qt"
 # QtMultimedia: the Converter's GIF preview (its FFmpeg plugin needs QtQuick / QtQml libs)
-KEEP_MODS = {"QtCore", "QtGui", "QtWidgets", "QtSvg", "QtSvgWidgets", "QtDBus", "QtMultimedia"}
+KEEP_MODS = {"QtCore", "QtGui", "QtWidgets", "QtSvg", "QtSvgWidgets", "QtDBus", "QtMultimedia",
+             "QtNetwork"}   # the QtMultimedia binding imports QtNetwork
 for f in ps.glob("Qt*.abi3.so"):
     if f.name.split(".")[0] not in KEEP_MODS:
         f.unlink()
 for f in ps.glob("*.pyi"):
     f.unlink()
 for name in ("assistant", "designer", "linguist", "lrelease", "lupdate", "qmlformat", "qmllint",
-             "qmlls", "svgtoqml", "doc", "include", "typesystems", "glue", "scripts", "support/deploy_lib"):
+             "qmlls", "svgtoqml", "balsam", "balsamui", "qsb", "doc", "include", "typesystems", "glue", "scripts", "support/deploy_lib"):
     p = ps / name
     shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
 for f in ps.glob("libpyside6qml*"):
