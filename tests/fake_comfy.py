@@ -43,8 +43,12 @@ class State:
         self.history: dict[str, dict] = {}
         self.interrupted: set[str] = set()
         self.prompts: list[dict] = []
+        self.uploads: list[dict] = []           # pictures sent to /upload/image
         self.lock = threading.Lock()
         self.mode = os.environ.get("FAKE_COMFY_MODE", "ok")
+
+    def uploaded_names(self) -> set:
+        return {(u["subfolder"] + "/" if u["subfolder"] else "") + u["name"] for u in self.uploads}
 
     def send(self, cid: str, typ: str, data: dict) -> None:
         q = self.clients.get(cid)
@@ -71,6 +75,11 @@ def validate(graph: dict) -> dict:
                         errs.setdefault(nid, {"errors": [], "class_type": ct})["errors"].append(
                             {"message": "Required input is missing", "details": name})
                     continue
+                if len(e) > 1 and isinstance(e[1], dict) and e[1].get("image_upload"):
+                    if v not in S.uploaded_names():
+                        errs.setdefault(nid, {"errors": [], "class_type": ct})["errors"].append(
+                            {"message": "Invalid image file", "details": f"{name}: {v}"})
+                    continue
                 if isinstance(e[0], list) and not isinstance(v, list) and v not in e[0]:
                     errs.setdefault(nid, {"errors": [], "class_type": ct})["errors"].append(
                         {"message": "Value not in list", "details": f"{name}: '{v}' not in {e[0][:6]}"})
@@ -79,7 +88,8 @@ def validate(graph: dict) -> dict:
 
 def run_job(pid: str, graph: dict, cid: str) -> None:
     steps = int(graph.get("sampler", {}).get("inputs", {}).get("steps", 4))
-    batch = int(graph.get("latent", {}).get("inputs", {}).get("batch_size", 1))
+    batch = int(graph.get("latent", {}).get("inputs", {}).get("batch_size", 0) or
+                graph.get("repeat", {}).get("inputs", {}).get("amount", 1))
     S.send(cid, "execution_start", {"prompt_id": pid})
     for nid in graph:
         if nid == "sampler":
@@ -102,11 +112,21 @@ def run_job(pid: str, graph: dict, cid: str) -> None:
             return
         time.sleep(0.25 if S.mode == "slow" else 0.01)
         S.send(cid, "progress", {"value": i, "max": steps, "prompt_id": pid, "node": "sampler"})
-    imgs = [{"filename": f"ComfyUI_temp_{pid[:6]}_{n:05d}_.png", "subfolder": "", "type": "temp"} for n in range(batch)]
-    S.send(cid, "executed", {"node": "save", "output": {"images": imgs}, "prompt_id": pid})
+    if "sampler2" in graph:            # the hires pass: a second set of steps
+        st2 = int(graph["sampler2"]["inputs"].get("steps", 4))
+        for i in range(1, st2 + 1):
+            time.sleep(0.01)
+            S.send(cid, "progress", {"value": i, "max": st2, "prompt_id": pid, "node": "sampler2"})
+    outputs = {}
+    for nid, node in graph.items():     # every output node sends its pictures (base preview + final)
+        if node.get("class_type") in ("SaveImage", "PreviewImage"):
+            imgs = [{"filename": f"ComfyUI_temp_{pid[:6]}_{nid}_{n:05d}_.png", "subfolder": "", "type": "temp"}
+                    for n in range(batch)]
+            outputs[nid] = {"images": imgs}
+            S.send(cid, "executed", {"node": nid, "output": {"images": imgs}, "prompt_id": pid})
     S.send(cid, "execution_success", {"prompt_id": pid})
     S.send(cid, "executing", {"node": None, "prompt_id": pid})
-    S.history[pid] = {"outputs": {"save": {"images": imgs}}, "status": {"status_str": "success", "completed": True}}
+    S.history[pid] = {"outputs": outputs, "status": {"status_str": "success", "completed": True}}
 
 
 class H(BaseHTTPRequestHandler):
@@ -125,7 +145,27 @@ class H(BaseHTTPRequestHandler):
 
     def _body(self):
         n = int(self.headers.get("Content-Length") or 0)
-        return json.loads(self.rfile.read(n) or b"{}") if n else {}
+        raw = self.rfile.read(n) if n else b""
+        if (self.headers.get("Content-Type") or "").startswith("multipart/form-data"):
+            return self._multipart(raw)
+        return json.loads(raw or b"{}") if raw else {}
+
+    def _multipart(self, raw: bytes) -> dict:
+        ct = self.headers.get("Content-Type")
+        boundary = ct.split("boundary=", 1)[1].strip().encode()
+        out = {}
+        for part in raw.split(b"--" + boundary):
+            if b"\r\n\r\n" not in part:
+                continue
+            head, body = part.split(b"\r\n\r\n", 1)
+            body = body[:-2] if body.endswith(b"\r\n") else body
+            h = head.decode("utf-8", "replace")
+            name = h.split('name="', 1)[1].split('"', 1)[0] if 'name="' in h else ""
+            if 'filename="' in h:
+                out[name] = {"filename": h.split('filename="', 1)[1].split('"', 1)[0], "data": body}
+            else:
+                out[name] = body.decode("utf-8", "replace")
+        return out
 
     def do_GET(self):  # noqa: N802
         u = urlparse(self.path)
@@ -155,6 +195,8 @@ class H(BaseHTTPRequestHandler):
             return
         if u.path == "/fake/prompts":
             return self._json(S.prompts)
+        if u.path == "/fake/uploads":
+            return self._json(S.uploads)
         return self._json({"error": "not found"}, 404)
 
     def do_POST(self):  # noqa: N802
@@ -175,6 +217,15 @@ class H(BaseHTTPRequestHandler):
             pid = body.get("prompt_id")
             S.interrupted.add(pid or "*")
             return self._json({})
+        if u.path == "/upload/image":
+            f = body.get("image") or {}
+            if not isinstance(f, dict) or not f.get("data", b"").startswith(b"\x89PNG"):
+                return self._json({"error": "not a picture"}, 400)
+            rec = {"name": f["filename"], "subfolder": body.get("subfolder", ""), "type": body.get("type", "input"),
+                   "size": len(f["data"]), "overwrite": body.get("overwrite", "")}
+            with S.lock:
+                S.uploads.append(rec)
+            return self._json({"name": rec["name"], "subfolder": rec["subfolder"], "type": rec["type"]})
         if u.path in ("/queue", "/free"):
             return self._json({})
         return self._json({"error": "not found"}, 404)

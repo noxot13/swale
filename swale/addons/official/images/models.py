@@ -16,7 +16,8 @@ from pathlib import Path
 from . import workflows as wf
 
 FOLDER_ALIASES = {"text_encoders": ("text_encoders", "clip"), "diffusion_models": ("diffusion_models", "unet"),
-                  "checkpoints": ("checkpoints",), "vae": ("vae",), "loras": ("loras",)}
+                  "checkpoints": ("checkpoints",), "vae": ("vae",), "loras": ("loras",),
+                  "upscale_models": ("upscale_models",)}
 
 
 def resolve(name: str, folder: str, folder_paths: dict) -> Path | None:
@@ -166,6 +167,8 @@ def missing_files(s: dict, info: dict) -> list[dict]:
     for l in p.get("loras") or []:
         if l.get("on") and l.get("name"):
             need.append(("lora", l["name"], "loras"))
+    if s.get("hires_on") and s.get("hires_upscaler"):
+        need.append(("upscaler", s["hires_upscaler"], "upscale_models"))
     out = []
     for field, name, folder in need:
         if folder == "checkpoints" and t == "anima":
@@ -233,3 +236,43 @@ class Download:
             raise RuntimeError("The download looks incomplete - try again (it resumes).")
         part.replace(self.dest)
         return self.dest
+
+
+def fill_picks(st: dict, info: dict, only_empty: bool = False) -> bool:
+    """Fill empty / missing file picks of every type with the file that type expects, if ComfyUI has
+    it (the first non-Anima checkpoint, qwen text encoders / VAE, ...). Changes ``st`` in place; True
+    if anything changed. Never replaces a pick that ComfyUI lists; ``only_empty`` = only fill blank
+    picks of the current type (used at Generate time, so a chosen-but-missing file is still reported)."""
+    if not info:
+        return False
+    changed = False
+    for t in wf.TYPES:
+        p = st["per_type"][t]
+        d = wf.DEFAULTS[t]
+        if only_empty and t != st.get("type"):
+            continue
+        if t == "checkpoint":
+            lst = wf.file_list(info, "checkpoints")
+            if p["model"] not in lst and lst and not (only_empty and p["model"]):
+                good = [x for x in lst if not re.search(r"anima", x, re.I)]
+                p["model"] = (good or lst)[0]
+                changed = True
+            continue
+        for field, folder, pat in (("clip", "text_encoders", r"qwen3vl.?4b" if t == "diffusion" else r"qwen.?3.?0?\.?6b"),
+                                   ("vae", "vae", r"qwen.?image.?vae")):
+            lst = wf.file_list(info, folder)
+            if p.get(field) not in lst and not (only_empty and p.get(field)):
+                pick = pick_default(lst, d[field], pat)
+                if pick and pick != p.get(field):
+                    p[field] = pick
+                    changed = True
+        lst = wf.anima_models(info) if t == "anima" else wf.file_list(info, "diffusion_models")
+        if p["model"] not in lst and lst and not (only_empty and p["model"]):
+            if t == "anima":
+                pick = next((x for x in lst if re.search(r"anima", x, re.I)), "")
+            else:
+                pick = next((x for x in lst if not re.search(r"anima", x, re.I)), "")
+            if pick:
+                p["model"] = pick
+                changed = True
+    return changed

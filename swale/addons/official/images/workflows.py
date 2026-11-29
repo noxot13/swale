@@ -9,6 +9,16 @@ Three model types:
 * ``anima``      - CircleStone Labs' Anima: UNETLoader + CLIPLoader(qwen_3_06b_base, type
   ``stable_diffusion``) + VAELoader(qwen_image_vae); model-only LoRAs; no CLIP skip.
 
+On top of any type, a job can start from an existing picture:
+
+* ``txt2img``  - from empty noise (EmptyLatentImage), the usual way;
+* ``img2img``  - from your picture (LoadImage -> VAEEncode), changed as much as "Change strength" says;
+* ``inpaint``  - only a painted area is made again (LoadImageMask -> GrowMask -> SetLatentNoiseMask), and
+  the result is pasted back onto the untouched original (ImageCompositeMasked).
+
+and an optional hires pass (ImageScale [+ an upscale model] -> VAEEncode -> a second KSampler) makes the
+picture bigger and sharper, optionally keeping the un-upscaled one too (PreviewImage "basepreview").
+
 Everything here is plain data + pure functions, so the tests can check every graph against a
 real ComfyUI's /object_info without a GPU.
 """
@@ -47,17 +57,29 @@ def _loras():
 # Per-type settings. Each type remembers its own copy; switching types swaps them.
 DEFAULTS: dict[str, dict] = {
     "checkpoint": {"model": "", "vae": "", "clip_skip": -2, "steps": 28, "cfg": 6.0, "sampler": "dpmpp_2m",
-                   "scheduler": "karras", "width": 832, "height": 1216, "negative": CKPT_NEG, "loras": _loras()},
+                   "scheduler": "karras", "width": 832, "height": 1216, "negative": CKPT_NEG, "hires_steps": 15,
+                   "loras": _loras()},
     "diffusion": {"model": "", "weight_dtype": "default", "clip": "qwen3vl_4b_fp8_scaled.safetensors", "clip2": "",
-                  "clip_type": "krea2", "vae": "qwen_image_vae.safetensors", "guidance": 3.5, "steps": 8,
-                  "cfg": 1.0, "sampler": "euler", "scheduler": "simple", "width": 832, "height": 1248,
-                  "negative": "", "loras": _loras()},
+                  "clip_type": "krea2", "vae": "qwen_image_vae.safetensors", "guidance": 3.5, "steps": 24,
+                  "cfg": 1.0, "sampler": "euler", "scheduler": "simple", "width": 832, "height": 1216,
+                  "negative": "", "hires_steps": 8, "loras": _loras()},
     "anima": {"model": "", "clip": "qwen_3_06b_base.safetensors", "vae": "qwen_image_vae.safetensors",
               "steps": 10, "cfg": 1.0, "sampler": "euler", "scheduler": "simple", "width": 832, "height": 1216,
-              "negative": "", "loras": _loras()},
+              "negative": "", "hires_steps": 6, "loras": _loras()},
 }
 # Settings shared by every type.
-COMMON = {"type": "checkpoint", "prompt": "", "seed": 0, "random_seed": True, "batch": 1, "runs": 1}
+COMMON = {"type": "checkpoint", "prompt": "", "seed": 0, "random_seed": True, "batch": 1, "runs": 1,
+          # start from: "txt2img" (nothing), "img2img" (a picture) or "inpaint" (a picture + painted mask)
+          "mode": "txt2img", "init_image": "", "mask_image": "", "i2i_denoise": 0.6, "inpaint_denoise": 0.85,
+          "mask_grow": 8,
+          # hires pass (bigger + sharper); off by default
+          "hires_on": False, "hires_scale": 1.5, "hires_denoise": 0.35, "hires_upscaler": "",
+          "hires_method": "lanczos", "keep_base": True}
+MODES = ("txt2img", "img2img", "inpaint")
+MODE_LABELS = {"txt2img": "Nothing (a new picture)", "img2img": "A picture (image to image)",
+               "inpaint": "A picture, only a painted area (inpainting)"}
+HIRES_METHODS = ["lanczos", "bicubic", "bilinear", "area", "nearest-exact"]
+MAX_SIDE = 2048            # img2img / inpaint input pictures bigger than this are shrunk to fit
 
 SIZE_PRESETS = [
     ("Square 1024 × 1024", 1024, 1024), ("Portrait 832 × 1216", 832, 1216), ("Landscape 1216 × 832", 1216, 832),
@@ -99,7 +121,9 @@ LISTS = {
     "text_encoders": ("CLIPLoader", "clip_name"),
     "vae": ("VAELoader", "vae_name"),
     "loras": ("LoraLoader", "lora_name"),
+    "upscale_models": ("UpscaleModelLoader", "model_name"),
 }
+UPLOAD_NODES = {"LoadImage", "LoadImageMask"}      # their file list is ComfyUI's input folder (uploaded)
 
 
 def defaults_for(t: str) -> dict:
@@ -122,6 +146,8 @@ def normalize(s: dict | None) -> dict:
             out[k] = s[k]
     if out["type"] not in TYPES:
         out["type"] = "checkpoint"
+    if out["mode"] not in MODES:
+        out["mode"] = "txt2img"
     pt = s.get("per_type") if isinstance(s.get("per_type"), dict) else {}
     for t in TYPES:
         if isinstance(pt.get(t), dict):
@@ -205,8 +231,11 @@ def _lora_chain(g: dict, loras: list, model, clip=None):
 
 
 def build_graph(s: dict, seed: int, info: dict | None = None, preview: bool = True,
-                prefix: str = "Swale") -> dict:
-    """The API-format graph for one run of the current settings (``s`` = normalized settings)."""
+                prefix: str = "Swale", inputs: dict | None = None) -> dict:
+    """The API-format graph for one run of the current settings (``s`` = normalized settings).
+
+    ``inputs`` (image to image / inpainting): {"image": name in ComfyUI's input folder, "mask": the
+    same for the painted mask, "size": (w, h) of that picture}."""
     t = s["type"]
     p = s["per_type"][t]
     g: dict = {}
@@ -261,24 +290,108 @@ def build_graph(s: dict, seed: int, info: dict | None = None, preview: bool = Tr
         g["neg"] = {"class_type": "CLIPTextEncode", "inputs": {"clip": clip, "text": p.get("negative") or ""}}
     else:   # an empty negative = "zeroed" conditioning, like ComfyUI's own Krea / Anima templates
         g["neg"] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["pos", 0]}}
-    g["latent"] = {"class_type": "EmptyLatentImage", "inputs": {"width": snap(p["width"], 8), "height": snap(p["height"], 8),
-                                                               "batch_size": max(1, int(s.get("batch", 1)))}}
+    mode = s.get("mode") or "txt2img"
+    batch = max(1, int(s.get("batch", 1)))
+    if mode != "txt2img" and not (inputs and inputs.get("image")):
+        raise ValueError("Pick a starting picture first.")
+    if mode == "inpaint" and not inputs.get("mask"):
+        raise ValueError("Paint the area to change first.")
+    denoise = 1.0
+    if mode == "txt2img":
+        g["latent"] = {"class_type": "EmptyLatentImage", "inputs": {"width": snap(p["width"], 8),
+                                                                   "height": snap(p["height"], 8),
+                                                                   "batch_size": batch}}
+        latent = ["latent", 0]
+    else:
+        g["src"] = {"class_type": "LoadImage", "inputs": {"image": inputs["image"]}}
+        g["encode"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["src", 0], "vae": vae}}
+        latent = ["encode", 0]
+        denoise = float(s.get("i2i_denoise", 0.6))
+        if mode == "inpaint":
+            g["srcmask"] = {"class_type": "LoadImageMask", "inputs": {"image": inputs["mask"], "channel": "red"}}
+            mask = ["srcmask", 0]
+            grow = int(s.get("mask_grow", 8) or 0)
+            if grow:
+                g["grow"] = {"class_type": "GrowMask", "inputs": {"mask": mask, "expand": grow,
+                                                                  "tapered_corners": True}}
+                mask = ["grow", 0]
+            g["noisemask"] = {"class_type": "SetLatentNoiseMask", "inputs": {"samples": latent, "mask": mask}}
+            latent = ["noisemask", 0]
+            denoise = float(s.get("inpaint_denoise", 0.85))
+        if batch > 1:
+            g["repeat"] = {"class_type": "RepeatLatentBatch", "inputs": {"samples": latent, "amount": batch}}
+            latent = ["repeat", 0]
     g["sampler"] = {"class_type": "KSampler", "inputs": {
         "model": model, "seed": int(seed) % (2 ** 64), "steps": int(p["steps"]), "cfg": float(p["cfg"]),
         "sampler_name": p["sampler"], "scheduler": p["scheduler"], "positive": positive,
-        "negative": ["neg", 0], "latent_image": ["latent", 0], "denoise": 1.0}}
+        "negative": ["neg", 0], "latent_image": latent, "denoise": round(max(0.01, min(1.0, denoise)), 3)}}
     g["decode"] = {"class_type": "VAEDecode", "inputs": {"samples": ["sampler", 0], "vae": vae}}
+    image = ["decode", 0]
+    if mode == "inpaint":     # paste only the painted area back onto the untouched original
+        g["composite"] = {"class_type": "ImageCompositeMasked", "inputs": {
+            "destination": ["src", 0], "source": image, "x": 0, "y": 0, "resize_source": False, "mask": mask}}
+        image = ["composite", 0]
+    if s.get("hires_on"):
+        bw, bh = base_size(s, inputs)
+        w, h = hires_size(bw, bh, s.get("hires_scale", 1.5))
+        if s.get("keep_base", True):
+            g["basepreview"] = {"class_type": "PreviewImage", "inputs": {"images": image}}
+        if s.get("hires_upscaler"):
+            g["up_loader"] = {"class_type": "UpscaleModelLoader", "inputs": {"model_name": s["hires_upscaler"]}}
+            g["upscale"] = {"class_type": "ImageUpscaleWithModel", "inputs": {"upscale_model": ["up_loader", 0],
+                                                                             "image": image}}
+            image = ["upscale", 0]
+        method = s.get("hires_method") if s.get("hires_method") in HIRES_METHODS else "lanczos"
+        g["resize"] = {"class_type": "ImageScale", "inputs": {"image": image, "upscale_method": method,
+                                                             "width": w, "height": h, "crop": "disabled"}}
+        g["encode2"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["resize", 0], "vae": vae}}
+        g["sampler2"] = {"class_type": "KSampler", "inputs": {
+            "model": model, "seed": (int(seed) + 1) % (2 ** 64), "steps": int(p.get("hires_steps") or 8),
+            "cfg": float(p["cfg"]), "sampler_name": p["sampler"], "scheduler": p["scheduler"],
+            "positive": positive, "negative": ["neg", 0], "latent_image": ["encode2", 0],
+            "denoise": round(max(0.01, min(1.0, float(s.get("hires_denoise", 0.35)))), 3)}}
+        g["decode2"] = {"class_type": "VAEDecode", "inputs": {"samples": ["sampler2", 0], "vae": vae}}
+        image = ["decode2", 0]
     if preview:   # ComfyUI keeps it in its temp folder; Swale copies the picture to your save folder
-        g["save"] = {"class_type": "PreviewImage", "inputs": {"images": ["decode", 0]}}
+        g["save"] = {"class_type": "PreviewImage", "inputs": {"images": image}}
     else:
-        g["save"] = {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": prefix}}
+        g["save"] = {"class_type": "SaveImage", "inputs": {"images": image, "filename_prefix": prefix}}
     return g
+
+
+def base_size(s: dict, inputs: dict | None = None) -> tuple[int, int]:
+    """The size of the first pass: the Size setting, or the starting picture's size."""
+    if (s.get("mode") or "txt2img") != "txt2img" and inputs and inputs.get("size"):
+        w, h = inputs["size"]
+        return int(w), int(h)
+    p = s["per_type"][s["type"]]
+    return snap(p["width"], 8), snap(p["height"], 8)
+
+
+def hires_size(w: int, h: int, scale) -> tuple[int, int]:
+    try:
+        f = max(1.0, min(4.0, float(scale)))
+    except (TypeError, ValueError):
+        f = 1.5
+    return snap(w * f, 8, hi=16384), snap(h * f, 8, hi=16384)
+
+
+def fit_size(w: int, h: int, max_side: int = MAX_SIDE) -> tuple[int, int]:
+    """A starting picture's working size: shrunk to fit max_side, both sides a multiple of 8."""
+    w, h = max(8, int(w)), max(8, int(h))
+    f = min(1.0, max_side / max(w, h))
+    return max(64, int(w * f) // 8 * 8), max(64, int(h * f) // 8 * 8)
 
 
 NICE_NODES = {"ckpt": "Checkpoint", "vae": "VAE", "clipskip": "CLIP skip", "unet": "Diffusion model",
               "model": "Anima model", "clip": "Text encoder", "pos": "Prompt", "neg": "Negative prompt",
               "latent": "Image size", "sampler": "Sampler", "decode": "VAE decode", "save": "Save",
-              "guidance": "Flux guidance"}
+              "guidance": "Flux guidance", "src": "Starting picture", "srcmask": "Painted area",
+              "grow": "Painted area (grown)", "encode": "Starting picture (encode)",
+              "noisemask": "Painted area (mask)", "repeat": "Batch copies", "composite": "Paste back",
+              "basepreview": "Base picture", "up_loader": "Upscale model", "upscale": "Upscale model",
+              "resize": "Hires resize", "encode2": "Hires encode", "sampler2": "Hires sampler",
+              "decode2": "Hires decode"}
 
 
 def nice_node(nid: str) -> str:
@@ -321,6 +434,8 @@ def validate(graph: dict, info: dict) -> list[str]:
                 if want and want != "*" and outs[val[1]] != want and "," not in want:
                     probs.append(f"{nice_node(nid)}: '{name}' needs {want}, got {outs[val[1]]}.")
                 continue
+            if ct in UPLOAD_NODES and name == "image":
+                continue                      # an uploaded picture: ComfyUI checks the file itself
             choices = combo(info, ct, name)
             if choices is not None and val not in choices:
                 probs.append(f"{nice_node(nid)}: '{val}' isn't available for {name}.")

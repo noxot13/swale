@@ -170,7 +170,7 @@ class AIImagesAddon(OfficialAddon):
                 from . import generate
                 t = wf.normalize(s)
                 t["per_type"]["checkpoint"].update(width=64, height=64, steps=1, loras=[], vae="")
-                t.update(batch=1, runs=1, prompt="test", random_seed=False, seed=1)
+                t.update(batch=1, runs=1, prompt="test", random_seed=False, seed=1, mode="txt2img", hires_on=False)
                 with tempfile.TemporaryDirectory(prefix="swale-img-test-") as td:
                     res = generate.run(ImageEngine.client(), t, info, Path(td), "test", lambda *_: None,
                                        lambda *_: None, threading.Event())

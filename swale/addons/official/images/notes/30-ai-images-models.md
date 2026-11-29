@@ -14,6 +14,7 @@ Model files are big (*.safetensors*, 2-12 GB each). Get them from the model's pa
 | Text encoders | *models/text_encoders* | Diffusion model, Anima |
 | VAE | *models/vae* | all (optional for Checkpoint) |
 | LoRAs | *models/loras* | all |
+| Upscale models (optional) | *models/upscale_models* | the hires pass |
 
 With Stability Matrix, these are its shared *Data/Models* folders (*StableDiffusion*, *DiffusionModels*, *TextEncoders*, *VAE*, *Lora*). After adding files, press **Refresh lists**. You don't need to restart anything.
 
@@ -30,7 +31,7 @@ One file holds everything (the model, the text encoder and the VAE). Most models
 
 The image model alone, plus a separate **text encoder** and **VAE**:
 
-- **Krea 2:** model in *diffusion_models*, text encoder **qwen3vl_4b_fp8_scaled.safetensors** (about 5.2 GB, *text_encoders*, type **krea2**), VAE **qwen_image_vae.safetensors** (*vae*). Starting settings: 8 steps, CFG 1, *euler* + *simple*, 832 × 1248, empty negative prompt.
+- **Krea 2:** model in *diffusion_models*, text encoder **qwen3vl_4b_fp8_scaled.safetensors** (about 5.2 GB, *text_encoders*, type **krea2**), VAE **qwen_image_vae.safetensors** (*vae*). Starting settings: 24 steps, CFG 1, *euler* + *simple*, 832 × 1216, empty negative prompt (for a Turbo version, 8 steps is enough).
   - Text encoder: <https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors>
 - **Flux:** text encoder **clip_l** plus a **second text encoder** **t5xxl** (type **flux**), VAE **ae**. Keep CFG at 1 and use **Flux guidance** (3.5 is typical) instead.
 - **Weight type:** leave it on *default*. *fp8* saves graphics memory at a small quality cost.

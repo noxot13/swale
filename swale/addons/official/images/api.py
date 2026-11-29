@@ -104,6 +104,30 @@ class ComfyClient:
             raise ComfyError("ComfyUI didn't accept the job", r)
         return pid
 
+    def upload_image(self, data: bytes, name: str, subfolder: str = "swale") -> str:
+        """Put a picture (PNG bytes) in ComfyUI's input folder; returns the name LoadImage wants
+        ("subfolder/name"). Same name = replaced, so a re-used picture isn't stored twice."""
+        boundary = "----swale" + uuid.uuid4().hex
+        parts = []
+        for k, v in (("overwrite", "true"), ("type", "input"), ("subfolder", subfolder)):
+            parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="{name}"\r\n'
+                     f"Content-Type: image/png\r\n\r\n".encode() + data + b"\r\n")
+        parts.append(f"--{boundary}--\r\n".encode())
+        req = urllib.request.Request(self.base + "/upload/image", data=b"".join(parts), method="POST",
+                                     headers={"User-Agent": "Swale-AI-Images",
+                                              "Content-Type": f"multipart/form-data; boundary={boundary}"})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            with opener.open(req, timeout=60) as r:
+                js = json.loads(r.read().decode("utf-8") or "{}")
+        except urllib.error.HTTPError as e:
+            raise ComfyError(f"ComfyUI didn't take the picture (answered {e.code})", {}, e.code) from None
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            raise ComfyError(f"Couldn't send the picture to ComfyUI ({getattr(e, 'reason', e)})") from None
+        n, sub = js.get("name") or name, js.get("subfolder", subfolder)
+        return f"{sub}/{n}" if sub else n
+
     def interrupt(self, prompt_id: str | None = None) -> None:
         self._req("/interrupt", {"prompt_id": prompt_id} if prompt_id else {}, timeout=5)
 

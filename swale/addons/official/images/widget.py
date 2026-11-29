@@ -16,9 +16,10 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QSpinBox, QVBoxLayout, QWidget)
 
 from swale.paths import config_dir, data_dir, user_folder
-from swale.ui.widgets import Collapsible, FolderPicker, RawLog, card, h1, muted, open_folder
+from swale.ui.widgets import Collapsible, FolderPicker, RawLog, h1, muted, open_folder
 
-from . import config, generate, models, workflows as wf
+from . import config, generate, meta, models, workflows as wf
+from .cards import FIELD_MAX, Card, CardArea, Field, help_label
 from .engine import EngineError, ImageEngine
 
 SAMPLERS = ["euler", "euler_ancestral", "dpmpp_2m", "dpmpp_2m_sde", "dpmpp_sde", "dpmpp_3m_sde", "er_sde",
@@ -27,6 +28,7 @@ SCHEDULERS = ["normal", "karras", "exponential", "sgm_uniform", "simple", "beta"
 CLIP_TYPES = ["krea2", "flux", "stable_diffusion", "sd3", "qwen_image", "hidream", "lumina2", "wan", "chroma"]
 DTYPES = ["default", "fp8_e4m3fn", "fp8_e4m3fn_fast", "fp8_e5m2"]
 THUMB = 150
+HIRES_KEYS = ("hires_on", "hires_scale", "hires_denoise", "hires_upscaler", "hires_method", "keep_base")
 GALLERY_MAX = 300
 
 
@@ -73,12 +75,6 @@ class _Bridge(QObject):
     dl_done = Signal(str, str)              # path, error
 
 
-def help_label(text: str) -> QLabel:
-    l = muted(text)
-    l.setStyleSheet("font-size: 9.5pt;")
-    return l
-
-
 class FileCombo(QComboBox):
     """A model-file dropdown that keeps the stored choice even while the lists aren't loaded, and marks a
     file ComfyUI doesn't have."""
@@ -86,10 +82,10 @@ class FileCombo(QComboBox):
     def __init__(self, none_label: str = "", parent=None):
         super().__init__(parent)
         self.none_label = none_label
-        self.setMinimumWidth(320)
+        self.setMinimumWidth(220)
         self.setMaxVisibleItems(25)
         self.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.setMinimumContentsLength(28)
+        self.setMinimumContentsLength(18)
 
     def fill(self, options: list[str] | None, current: str, labels=None) -> None:
         self.blockSignals(True)
@@ -152,6 +148,16 @@ class LoraRow(QWidget):
                 "strength": round(self.strength.value(), 3)}
 
 
+def relayout(w: QWidget) -> None:
+    """Make every layout from ``w`` up re-measure (Qt caches height-for-width answers, so a page that
+    got taller would otherwise be squeezed into the old height)."""
+    while w is not None:
+        if w.layout() is not None:
+            w.layout().invalidate()
+        w.updateGeometry()
+        w = w.parentWidget()
+
+
 class _FitStack(QWidget):
     """Like QStackedWidget, but only as tall as the page on show (hidden pages take no space)."""
     currentChanged = Signal(int)
@@ -190,6 +196,7 @@ class _FitStack(QWidget):
         for n, w in enumerate(self._pages):
             w.setVisible(n == i)
         self._cur = i
+        relayout(self)
         self.currentChanged.emit(i)
 
 
@@ -210,6 +217,8 @@ class ImagesWidget(QWidget):
         self.last_seed: int | None = None
         self._download: models.Download | None = None
         self._loading = False
+        self._lists_loading = False
+        self._viewer = None
         self.b = _Bridge()
         self.presets: dict = _read_json(presets_path(), {})
         self.gallery: list = [g for g in _read_json(gallery_path(), []) if isinstance(g, dict)]
@@ -236,8 +245,8 @@ class ImagesWidget(QWidget):
         root.addWidget(muted("Describe a picture, pick a model, press Generate. Everything runs on your own "
                              "computer with ComfyUI."))
 
-        # ---- engine
-        c, cl = card()
+        # ---- engine (full width)
+        c = Card("engine")
         from swale.ui.engine_toggle import EngineToggle
         self.engine_toggle = EngineToggle("image engine (ComfyUI)", start=self._engine_start,
                                           stop=ImageEngine.stop, is_running=ImageEngine.running,
@@ -247,9 +256,10 @@ class ImagesWidget(QWidget):
                                       "stops a ComfyUI that Swale started.")
         self.engine_toggle.button.clicked.disconnect()
         self.engine_toggle.button.clicked.connect(self.toggle_engine)
-        cl.addWidget(self.engine_toggle)
+        c.add(self.engine_toggle)
         self.where = muted("")
-        cl.addWidget(self.where)
+        self.where.setWordWrap(True)
+        c.add(self.where)
         row = QHBoxLayout()
         self.btn_change = QPushButton("Change ComfyUI…")
         self.btn_change.setToolTip("Use a different ComfyUI folder, an extra models folder, another port or "
@@ -259,9 +269,10 @@ class ImagesWidget(QWidget):
         row.addWidget(self.btn_change)
         row.addWidget(self.btn_web)
         row.addStretch(1)
-        cl.addLayout(row)
-        cl.addWidget(help_label("Generate starts the engine by itself when it's stopped; it then keeps running "
-                                "until you press Stop or close Swale."))
+        c.add_layout(row)
+        c.add(help_label("Generate starts the engine by itself when it's stopped; it then keeps running "
+                         "until you press Stop or close Swale."))
+        self.engine_card = c
         root.addWidget(c)
 
         # ---- problem banner
@@ -279,43 +290,50 @@ class ImagesWidget(QWidget):
         self.banner.hide()
         root.addWidget(self.banner)
 
-        # ---- model
-        c, cl = card()
-        cl.addWidget(QLabel("<b>Model</b>"))
-        g = QGridLayout()
-        g.setHorizontalSpacing(12)
-        g.setVerticalSpacing(4)
-        g.setColumnStretch(1, 1)
+        self.area = CardArea()
+        root.addWidget(self.area)
+        self.cards_by_id: dict[str, Card] = {}
+        for card, col, order in ((self._card_model(), 0, 10), (self._card_loras(), 0, 20),
+                                 (self._card_prompt(), 1, 30), (self._card_source(), 1, 40),
+                                 (self._card_settings(), 0, 50), (self._card_hires(), 0, 60),
+                                 (self._card_output(), 1, 70), (self._card_generate(), 1, 80),
+                                 (self._card_results(), 1, 90)):
+            self.cards_by_id[card.card_id] = card
+            self.area.add_card(card, col, order)
+
+        self.raw = RawLog()
+        self.raw.box.btn.setText("▸  Show ComfyUI log")
+        self.raw.box._title = "Show ComfyUI log"
+        root.addWidget(self.raw)
+        root.addStretch(1)
+        self._refresh_presets()
+
+    # ---- the cards (each one self-contained; CardArea decides where it goes)
+    def _card_model(self) -> Card:
+        c = Card("model", "Model")
         self.type = QComboBox()
         for t in wf.TYPES:
             self.type.addItem(wf.TYPE_LABELS[t], t)
         self.type_help = help_label("")
-        self._row(g, 0, "Model type", self.type, self.type_help)
-        cl.addLayout(g)
+        c.field("Model type", self.type, self.type_help)
         self.pages = _FitStack()
         # checkpoint
-        p = QWidget()
-        pg = QGridLayout(p)
-        pg.setContentsMargins(0, 0, 0, 0)
-        pg.setColumnStretch(1, 1)
+        p, pl = self._page()
         self.ck_model = FileCombo()
         self.ck_vae = FileCombo("Built into the checkpoint (recommended)")
         self.ck_skip = QComboBox()
         for label, v in (("-2 (recommended for Pony / Illustrious)", -2), ("-1 (no skip)", -1), ("Off", 0)):
             self.ck_skip.addItem(label, v)
-        self._row(pg, 0, "Checkpoint", self.ck_model, help_label("The model file (.safetensors) from "
-                                                                 "models/checkpoints."))
-        self._row(pg, 2, "VAE", self.ck_vae, help_label("Turns the result into a picture. Keep the built-in one "
-                                                        "unless colours look washed out - then try sdxl_vae."))
-        self._row(pg, 4, "CLIP skip", self.ck_skip, help_label("Skips the text encoder's last layer. Pony and "
-                                                               "Illustrious are made for -2; SDXL and SD 1.5 "
-                                                               "usually use -1."))
+        pl.addWidget(Field("Checkpoint", self.ck_model, help_label("The model file (.safetensors) from "
+                                                                   "models/checkpoints.")))
+        pl.addWidget(Field("VAE", self.ck_vae, help_label("Turns the result into a picture. Keep the built-in one "
+                                                          "unless colours look washed out - then try sdxl_vae.")))
+        pl.addWidget(Field("CLIP skip", self.ck_skip, help_label("Skips the text encoder's last layer. Pony and "
+                                                                 "Illustrious are made for -2; SDXL and SD 1.5 "
+                                                                 "usually use -1.")))
         self.pages.addWidget(p)
         # diffusion
-        p = QWidget()
-        pg = QGridLayout(p)
-        pg.setContentsMargins(0, 0, 0, 0)
-        pg.setColumnStretch(1, 1)
+        p, pl = self._page()
         self.df_model = FileCombo()
         self.df_dtype = QComboBox()
         self.df_clip = FileCombo()
@@ -325,47 +343,52 @@ class ImagesWidget(QWidget):
         self.df_guid = QDoubleSpinBox()
         self.df_guid.setRange(0.0, 30.0)
         self.df_guid.setSingleStep(0.5)
-        self._row(pg, 0, "Diffusion model", self.df_model, help_label("The image model alone, from "
-                                                                      "models/diffusion_models (e.g. Krea 2)."))
-        self._row(pg, 2, "Weight type", self.df_dtype, help_label("Leave on default. fp8 uses less graphics "
-                                                                   "memory at a small quality cost."))
-        self._row(pg, 4, "Text encoder", self.df_clip, help_label("Reads your prompt. Krea 2: "
-                                                                  "qwen3vl_4b_fp8_scaled. Flux: clip_l."))
-        self._row(pg, 6, "Second text encoder", self.df_clip2, help_label("Only for models with two, like Flux "
-                                                                          "(t5xxl)."))
-        self._row(pg, 8, "Text encoder type", self.df_ctype, help_label("Tells ComfyUI which model family the "
-                                                                        "encoder belongs to: krea2 for Krea 2, "
-                                                                        "flux for Flux."))
-        self._row(pg, 10, "VAE", self.df_vae, help_label("Krea 2 uses qwen_image_vae; Flux uses ae."))
+        pl.addWidget(Field("Diffusion model", self.df_model, help_label("The image model alone, from "
+                                                                        "models/diffusion_models (e.g. Krea 2).")))
+        pl.addWidget(Field("Weight type", self.df_dtype, help_label("Leave on default. fp8 uses less graphics "
+                                                                     "memory at a small quality cost.")))
+        pl.addWidget(Field("Text encoder", self.df_clip, help_label("Reads your prompt. Krea 2: "
+                                                                    "qwen3vl_4b_fp8_scaled. Flux: clip_l.")))
+        pl.addWidget(Field("Second text encoder", self.df_clip2, help_label("Only for models with two, like Flux "
+                                                                            "(t5xxl).")))
+        pl.addWidget(Field("Text encoder type", self.df_ctype, help_label("Tells ComfyUI which model family the "
+                                                                          "encoder belongs to: krea2 for Krea 2, "
+                                                                          "flux for Flux.")))
+        pl.addWidget(Field("VAE", self.df_vae, help_label("Krea 2 uses qwen_image_vae; Flux uses ae.")))
         self.df_guid_help = help_label("Flux only: how strongly it follows the prompt (3.5 is typical). "
                                        "Keep CFG at 1 with Flux.")
-        self._row(pg, 12, "Flux guidance", self.df_guid, self.df_guid_help)
+        pl.addWidget(Field("Flux guidance", self.df_guid, self.df_guid_help, max_width=200))
         self.pages.addWidget(p)
         # anima
-        p = QWidget()
-        pg = QGridLayout(p)
-        pg.setContentsMargins(0, 0, 0, 0)
-        pg.setColumnStretch(1, 1)
+        p, pl = self._page()
         self.an_model = FileCombo()
         self.an_clip = FileCombo()
         self.an_vae = FileCombo()
-        self._row(pg, 0, "Anima model", self.an_model, help_label("From models/diffusion_models. An Anima file "
-                                                                  "sitting in models/checkpoints is listed too."))
-        self._row(pg, 2, "Text encoder", self.an_clip, help_label("Anima needs qwen_3_06b_base "
-                                                                  "(models/text_encoders)."))
-        self._row(pg, 4, "VAE", self.an_vae, help_label("Anima needs qwen_image_vae (models/vae)."))
+        pl.addWidget(Field("Anima model", self.an_model, help_label("From models/diffusion_models. An Anima file "
+                                                                    "sitting in models/checkpoints is listed too.")))
+        pl.addWidget(Field("Text encoder", self.an_clip, help_label("Anima needs qwen_3_06b_base "
+                                                                    "(models/text_encoders).")))
+        pl.addWidget(Field("VAE", self.an_vae, help_label("Anima needs qwen_image_vae (models/vae).")))
         self.pages.addWidget(p)
-        cl.addWidget(self.pages)
+        c.add(self.pages)
         row = QHBoxLayout()
         self.btn_refresh = QPushButton("Refresh lists")
         self.btn_refresh.setToolTip("Read the model folders again (after you added or renamed files).")
         self.lists_note = help_label("")
         row.addWidget(self.btn_refresh)
         row.addWidget(self.lists_note, 1)
-        cl.addLayout(row)
-        root.addWidget(c)
+        c.add_layout(row)
+        return c
 
-        # ---- LoRAs
+    @staticmethod
+    def _page() -> tuple[QWidget, QVBoxLayout]:
+        p = QWidget()
+        pl = QVBoxLayout(p)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(2)
+        return p, pl
+
+    def _card_loras(self) -> Card:
         lw = QWidget()
         ll = QVBoxLayout(lw)
         ll.setContentsMargins(0, 0, 0, 0)
@@ -373,48 +396,87 @@ class ImagesWidget(QWidget):
         ll.addWidget(self.lora_help)
         self.lora_rows = [LoraRow(i + 1) for i in range(wf.MAX_LORAS)]
         for r in self.lora_rows:
+            r.setMaximumWidth(FIELD_MAX + 180)
             ll.addWidget(r)
-        c, cl = card()
+        c = Card("loras")
         self.lora_box = Collapsible("LoRAs (optional add-ons for a style or character)", lw, False)
-        cl.addWidget(self.lora_box)
-        root.addWidget(c)
+        c.add(self.lora_box)
+        return c
 
-        # ---- prompt
-        c, cl = card()
-        cl.addWidget(QLabel("<b>Prompt</b>"))
+    def _card_prompt(self) -> Card:
+        c = Card("prompt", "Prompt")
         self.prompt = QPlainTextEdit()
         self.prompt.setPlaceholderText("Describe the picture, e.g. a cosy cabin by a lake at sunrise, mist, "
                                        "soft light, detailed")
-        self.prompt.setMinimumHeight(100)
-        cl.addWidget(self.prompt)
-        cl.addWidget(QLabel("Negative prompt"))
+        self.prompt.setMinimumHeight(110)
+        c.add(self.prompt)
+        lab = QLabel("Negative prompt")
+        lab.setStyleSheet("font-weight: 600;")
+        c.add(lab)
         self.negative = QPlainTextEdit()
         self.negative.setPlaceholderText("What you don't want (optional)")
         self.negative.setMaximumHeight(70)
-        cl.addWidget(self.negative)
+        c.add(self.negative)
         self.neg_help = help_label("")
-        cl.addWidget(self.neg_help)
-        root.addWidget(c)
+        c.add(self.neg_help)
+        return c
 
-        # ---- settings
-        c, cl = card()
-        top = QHBoxLayout()
-        top.addWidget(QLabel("<b>Settings</b>"))
-        top.addStretch(1)
-        top.addWidget(QLabel("Preset"))
+    def _card_source(self) -> Card:
+        c = Card("source", "Start from a picture (image to image, inpainting)")
+        self.mode = QComboBox()
+        for m in wf.MODES:
+            self.mode.addItem(wf.MODE_LABELS[m], m)
+        self.mode_help = help_label("")
+        c.field("Start from", self.mode, self.mode_help)
+        self.src_box = QWidget()
+        sl = QHBoxLayout(self.src_box)
+        sl.setContentsMargins(0, 0, 0, 0)
+        self.src_thumb = QLabel("No picture chosen")
+        self.src_thumb.setFixedSize(156, 156)
+        self.src_thumb.setAlignment(Qt.AlignCenter)
+        self.src_thumb.setStyleSheet("border: 1px dashed #2f363e; border-radius: 6px; color: #98a2ad;")
+        sl.addWidget(self.src_thumb)
+        bc = QVBoxLayout()
+        self.btn_src_pick = QPushButton("Choose picture…")
+        self.btn_src_pick.setToolTip("Pick a picture file to start from.")
+        self.btn_src_result = QPushButton("Use selected result")
+        self.btn_src_result.setToolTip("Start from the picture selected in Results below.")
+        self.btn_paint = QPushButton("Paint area…")
+        self.btn_paint.setToolTip("Paint over the part of the picture that should be made again.")
+        self.btn_src_clear = QPushButton("Clear")
+        self.btn_src_clear.setToolTip("Forget the starting picture (and the painted area).")
+        for b in (self.btn_src_pick, self.btn_src_result, self.btn_paint, self.btn_src_clear):
+            bc.addWidget(b)
+        bc.addStretch(1)
+        sl.addLayout(bc)
+        self.src_name = help_label("")
+        sl.addWidget(self.src_name, 1, Qt.AlignTop)
+        c.add(self.src_box)
+        self.denoise = QDoubleSpinBox()
+        self.denoise.setRange(0.05, 1.0)
+        self.denoise.setSingleStep(0.05)
+        self.denoise.setDecimals(2)
+        self.denoise_help = help_label("")
+        self.f_denoise = c.field("Change strength (denoise)", self.denoise, self.denoise_help, max_width=200)
+        self.mask_grow = QSpinBox()
+        self.mask_grow.setRange(0, 64)
+        self.mask_grow.setSuffix(" px")
+        self.f_grow = c.field("Blend edge", self.mask_grow,
+                              help_label("Grows the painted area a little so the new part blends in. 8 px suits "
+                                         "most pictures; 0 = exactly what you painted."), max_width=200)
+        return c
+
+    def _card_settings(self) -> Card:
+        c = Card("settings", "Settings")
+        c.head.addWidget(QLabel("Preset"))
         self.preset = QComboBox()
         self.preset.setMinimumWidth(180)
         self.btn_psave = QPushButton("Save…")
         self.btn_pdel = QPushButton("Delete")
-        top.addWidget(self.preset)
-        top.addWidget(self.btn_psave)
-        top.addWidget(self.btn_pdel)
-        cl.addLayout(top)
-        cl.addWidget(help_label("A preset saves the model type, files, LoRAs, prompts and every setting below."))
-        g = QGridLayout()
-        g.setHorizontalSpacing(12)
-        g.setVerticalSpacing(4)
-        g.setColumnStretch(1, 1)
+        c.head.addWidget(self.preset)
+        c.head.addWidget(self.btn_psave)
+        c.head.addWidget(self.btn_pdel)
+        c.add(help_label("A preset saves the model type, files, LoRAs, prompts, every setting below and the hires pass."))
         sz = QWidget()
         szl = QHBoxLayout(sz)
         szl.setContentsMargins(0, 0, 0, 0)
@@ -427,24 +489,33 @@ class ImagesWidget(QWidget):
         for s in (self.width_, self.height_):
             s.setRange(64, 4096)
             s.setSingleStep(64)
-        szl.addWidget(self.size_preset)
+        szl.addWidget(self.size_preset, 1)
         szl.addWidget(self.width_)
         szl.addWidget(QLabel("×"))
         szl.addWidget(self.height_)
-        szl.addStretch(1)
         self.size_help = help_label("")
-        self._row(g, 0, "Size", sz, self.size_help)
+        self.f_size = c.field("Size", sz, self.size_help)
+        g = QGridLayout()              # two short fields side by side
+        g.setContentsMargins(0, 0, 0, 0)
+        g.setHorizontalSpacing(18)
         self.steps = QSpinBox()
         self.steps.setRange(1, 150)
-        self._row(g, 2, "Steps", self.steps, help_label("How many refining passes. More is slower; past ~30 it "
-                                                        "rarely gets better. Krea 2 and Anima Turbo need 8-10."))
         self.cfg = QDoubleSpinBox()
         self.cfg.setRange(0.0, 30.0)
         self.cfg.setSingleStep(0.5)
         self.cfg.setDecimals(1)
-        self._row(g, 4, "CFG (prompt strength)", self.cfg,
-                  help_label("How strictly the picture follows the prompt. 5-7 for checkpoints; 1 for Krea 2 / "
-                             "Anima Turbo. Too high looks harsh and over-saturated."))
+        g.addWidget(Field("Steps", self.steps, help_label("How many refining passes. More is slower; past ~30 it "
+                                                          "rarely gets better. Anima Turbo needs 8-10."), 200), 0, 0)
+        g.addWidget(Field("CFG (prompt strength)", self.cfg,
+                          help_label("How strictly the picture follows the prompt. 5-7 for checkpoints; 1 for "
+                                     "Krea 2 / Flux / Anima Turbo. Too high looks harsh and over-saturated."), 200),
+                    0, 1)
+        g.setColumnStretch(0, 1)
+        g.setColumnStretch(1, 1)
+        gw = QWidget()
+        gw.setLayout(g)
+        gw.setMaximumWidth(FIELD_MAX)
+        c.add(gw)
         sm = QWidget()
         sml = QHBoxLayout(sm)
         sml.setContentsMargins(0, 0, 0, 0)
@@ -453,8 +524,8 @@ class ImagesWidget(QWidget):
         sml.addWidget(self.sampler, 1)
         sml.addWidget(QLabel("Scheduler"))
         sml.addWidget(self.scheduler, 1)
-        self._row(g, 6, "Sampler", sm, help_label("The method used for each step. The defaults suit this model "
-                                                  "type; dpmpp_2m + karras and euler + simple are safe picks."))
+        c.field("Sampler", sm, help_label("The method used for each step. The defaults suit this model "
+                                          "type; dpmpp_2m + karras and euler + simple are safe picks."))
         sd = QWidget()
         sdl = QHBoxLayout(sd)
         sdl.setContentsMargins(0, 0, 0, 0)
@@ -470,8 +541,8 @@ class ImagesWidget(QWidget):
         sdl.addWidget(self.random_seed)
         sdl.addWidget(self.btn_last_seed)
         sdl.addStretch(1)
-        self._row(g, 8, "Seed", sd, help_label("The starting noise. The same seed with the same settings makes "
-                                               "the same picture - handy for small tweaks."))
+        c.field("Seed", sd, help_label("The starting noise. The same seed with the same settings makes "
+                                       "the same picture - handy for small tweaks."))
         bt = QWidget()
         btl = QHBoxLayout(bt)
         btl.setContentsMargins(0, 0, 0, 0)
@@ -480,35 +551,87 @@ class ImagesWidget(QWidget):
         self.runs = QSpinBox()
         self.runs.setRange(1, 100)
         btl.addWidget(self.batch)
+        btl.addSpacing(10)
         btl.addWidget(QLabel("Runs"))
         btl.addWidget(self.runs)
         btl.addStretch(1)
-        self._row(g, 10, "Batch size", bt, help_label("Batch = pictures made together in one go (uses more "
-                                                      "graphics memory). Runs = how many times in a row."))
-        cl.addLayout(g)
+        c.field("Batch size", bt, help_label("Batch = pictures made together in one go (uses more "
+                                             "graphics memory). Runs = how many times in a row."))
         row = QHBoxLayout()
         self.btn_reset = QPushButton("Reset to this model type's defaults")
+        self.btn_reset.setToolTip("Steps, CFG, sampler, size and negative prompt go back to what suits this model "
+                                  "type. Your model file stays picked.")
         row.addWidget(self.btn_reset)
         row.addStretch(1)
-        cl.addLayout(row)
-        root.addWidget(c)
+        c.add_layout(row)
+        return c
 
-        # ---- output
-        c, cl = card()
-        cl.addWidget(QLabel("<b>Save pictures to</b>"))
+    def _card_hires(self) -> Card:
+        c = Card("hires", "Hires pass (bigger, sharper pictures)")
+        self.hires_on = QCheckBox("Make a bigger, sharper version (hires pass)")
+        self.hires_on.setToolTip("After the picture is made, Swale enlarges it and lets the model go over it once "
+                                 "more for finer detail.")
+        c.add(self.hires_on)
+        self.hires_box = QWidget()
+        hl = QVBoxLayout(self.hires_box)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(2)
+        g = QGridLayout()
+        g.setContentsMargins(0, 0, 0, 0)
+        g.setHorizontalSpacing(18)
+        self.hires_scale = QDoubleSpinBox()
+        self.hires_scale.setRange(1.0, 4.0)
+        self.hires_scale.setSingleStep(0.25)
+        self.hires_scale.setDecimals(2)
+        self.hires_scale.setPrefix("× ")
+        self.hires_denoise = QDoubleSpinBox()
+        self.hires_denoise.setRange(0.05, 1.0)
+        self.hires_denoise.setSingleStep(0.05)
+        self.hires_denoise.setDecimals(2)
+        self.hires_steps = QSpinBox()
+        self.hires_steps.setRange(1, 100)
+        g.addWidget(Field("Scale", self.hires_scale, help_label("How much bigger. 1.5 is a good start."), 160), 0, 0)
+        g.addWidget(Field("Strength (denoise)", self.hires_denoise,
+                          help_label("How much it may change. 0.3-0.45 adds detail; higher changes more."), 160), 0, 1)
+        g.addWidget(Field("Steps", self.hires_steps, help_label("Steps for this pass (remembered per model type)."),
+                          160), 0, 2)
+        for i in range(3):
+            g.setColumnStretch(i, 1)
+        gw = QWidget()
+        gw.setLayout(g)
+        gw.setMaximumWidth(FIELD_MAX + 60)
+        hl.addWidget(gw)
+        self.hires_up = FileCombo("None - plain resize")
+        hl.addWidget(Field("Upscale model (optional)", self.hires_up,
+                           help_label("A file from ComfyUI's models/upscale_models (e.g. 4x-UltraSharp) gives "
+                                      "crisper results than a plain resize.")))
+        self.hires_method = QComboBox()
+        for m in wf.HIRES_METHODS:
+            self.hires_method.addItem(m, m)
+        hl.addWidget(Field("Resize method", self.hires_method, help_label("lanczos is the sharpest plain resize."),
+                           max_width=200))
+        self.keep_base = QCheckBox("Also save the picture from before the hires pass")
+        hl.addWidget(self.keep_base)
+        self.hires_help = help_label("")
+        hl.addWidget(self.hires_help)
+        c.add(self.hires_box)
+        return c
+
+    def _card_output(self) -> Card:
+        c = Card("output", "Save pictures to")
         self.out_dir = FolderPicker(self.s.get("img_out_dir") or default_out_dir())
-        cl.addWidget(self.out_dir)
+        c.add(self.out_dir)
         row = QHBoxLayout()
         row.addWidget(QLabel("File names start with"))
         self.prefix = QLineEdit(self.s.get("img_prefix") or "Swale")
         self.prefix.setMaximumWidth(220)
         row.addWidget(self.prefix)
         row.addWidget(help_label("…followed by the date, time and seed. Nothing is ever overwritten."), 1)
-        cl.addLayout(row)
-        root.addWidget(c)
+        c.add_layout(row)
+        return c
 
-        # ---- generate
-        c, cl = card()
+    def _card_generate(self) -> Card:
+        c = Card("generate")
         row = QHBoxLayout()
         self.btn_gen = QPushButton("Generate")
         self.btn_gen.setObjectName("bigbutton")
@@ -519,29 +642,29 @@ class ImagesWidget(QWidget):
         row.addWidget(self.btn_gen)
         row.addWidget(self.btn_cancel)
         row.addStretch(1)
-        cl.addLayout(row)
+        c.add_layout(row)
         self.bar = QProgressBar()
         self.bar.setRange(0, 1000)
         self.bar.hide()
-        cl.addWidget(self.bar)
+        c.add(self.bar)
         self.state = QLabel("")
         self.state.setWordWrap(True)
         self.state.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        cl.addWidget(self.state)
-        cl.addWidget(help_label("Ctrl+Enter generates too."))
-        root.addWidget(c)
+        c.add(self.state)
+        c.add(help_label("Ctrl+Enter generates too."))
+        return c
 
-        # ---- gallery
-        c, cl = card()
-        top = QHBoxLayout()
-        top.addWidget(QLabel("<b>Results</b>"))
-        top.addStretch(1)
+    def _card_results(self) -> Card:
+        c = Card("results", "Results")
+        self.btn_load_meta = QPushButton("Load settings from a picture…")
+        self.btn_load_meta.setToolTip("Pick a picture Swale made (even an old or moved one) to put its prompt, seed "
+                                      "and settings back into the form.")
         self.btn_open_out = QPushButton("Open folder")
         self.btn_clear_gal = QPushButton("Clear list")
         self.btn_clear_gal.setToolTip("Empties this list. The picture files stay in their folder.")
-        top.addWidget(self.btn_open_out)
-        top.addWidget(self.btn_clear_gal)
-        cl.addLayout(top)
+        c.head.addWidget(self.btn_load_meta)
+        c.head.addWidget(self.btn_open_out)
+        c.head.addWidget(self.btn_clear_gal)
         self.gal = QListWidget()
         self.gal.setViewMode(QListView.IconMode)
         self.gal.setIconSize(QSize(THUMB, THUMB))
@@ -551,28 +674,10 @@ class ImagesWidget(QWidget):
         self.gal.setSelectionMode(QAbstractItemView.SingleSelection)
         self.gal.setMinimumHeight(THUMB * 2 + 50)
         self.gal.setContextMenuPolicy(Qt.CustomContextMenu)
-        cl.addWidget(self.gal)
-        cl.addWidget(help_label("Double-click a picture to open it. Right-click for its folder, its settings "
-                                "and seed."))
-        root.addWidget(c)
-
-        self.raw = RawLog()
-        self.raw.box.btn.setText("▸  Show ComfyUI log")
-        self.raw.box._title = "Show ComfyUI log"
-        root.addWidget(self.raw)
-        root.addStretch(1)
-        self._refresh_presets()
-
-    @staticmethod
-    def _row(g: QGridLayout, r: int, label: str, w: QWidget, help_w: QWidget | None = None) -> None:
-        l = QLabel(label)
-        l.setMinimumWidth(150)          # every box lines up, whichever model type is shown
-        l.setMinimumHeight(30)
-        l.setAlignment(Qt.AlignVCenter | Qt.AlignLeft)
-        g.addWidget(l, r, 0, Qt.AlignTop | Qt.AlignLeft)
-        g.addWidget(w, r, 1)
-        if help_w is not None:
-            g.addWidget(help_w, r + 1, 1)
+        c.add(self.gal)
+        c.add(help_label("Double-click a picture to view it in Swale. Right-click to open it in another app, "
+                         "reuse its settings, start a new picture from it or copy its seed."))
+        return c
 
     def _wire(self) -> None:
         self.type.currentIndexChanged.connect(self._type_changed)
@@ -588,7 +693,16 @@ class ImagesWidget(QWidget):
         self.btn_last_seed.clicked.connect(self._use_last_seed)
         self.btn_open_out.clicked.connect(lambda: open_folder(self.out_dir.path() or default_out_dir()))
         self.btn_clear_gal.clicked.connect(self.clear_gallery)
-        self.gal.itemDoubleClicked.connect(lambda it: self._open_file(it.data(Qt.UserRole)["path"]))
+        self.gal.itemDoubleClicked.connect(self.open_viewer)
+        self.btn_load_meta.clicked.connect(self._load_meta_dialog)
+        self.mode.currentIndexChanged.connect(self._mode_changed)
+        self.btn_src_pick.clicked.connect(self._pick_source)
+        self.btn_src_result.clicked.connect(self._source_from_selected)
+        self.btn_paint.clicked.connect(self.paint_mask)
+        self.btn_src_clear.clicked.connect(self.clear_source)
+        self.hires_on.toggled.connect(self._update_hints)
+        self.hires_scale.valueChanged.connect(self._update_hints)
+        self.hires_up.currentIndexChanged.connect(self._update_hints)
         self.gal.customContextMenuRequested.connect(self._gal_menu)
         self.size_preset.activated.connect(self._size_picked)
         for w in (self.width_, self.height_):
@@ -651,6 +765,15 @@ class ImagesWidget(QWidget):
                 self.ck_skip.setCurrentIndex(max(0, self.ck_skip.findData(int(p.get("clip_skip", -2)))))
             if t == "diffusion":
                 self.df_guid.setValue(float(p.get("guidance", 3.5)))
+            self.mode.setCurrentIndex(max(0, self.mode.findData(st.get("mode", "txt2img"))))
+            self.mask_grow.setValue(int(st.get("mask_grow", 8)))
+            self._show_denoise()
+            self.hires_on.setChecked(bool(st.get("hires_on")))
+            self.hires_scale.setValue(float(st.get("hires_scale", 1.5)))
+            self.hires_denoise.setValue(float(st.get("hires_denoise", 0.35)))
+            self.hires_steps.setValue(int(p.get("hires_steps") or wf.DEFAULTS[t]["hires_steps"]))
+            self._fill_combo(self.hires_method, wf.HIRES_METHODS, st.get("hires_method") or "lanczos")
+            self.keep_base.setChecked(bool(st.get("keep_base", True)))
             self._sync_size_preset()
             self.lora_help.setText(
                 "Each LoRA nudges the model toward a style, character or concept. Use LoRAs made for the same "
@@ -663,6 +786,7 @@ class ImagesWidget(QWidget):
         finally:
             self._loading = False
         self._update_hints()
+        self._update_source()
         self._check_type_warning()
 
     def _opts(self, node: str, inp: str, fallback: list) -> list:
@@ -703,6 +827,7 @@ class ImagesWidget(QWidget):
                                labels=lambda o: (wf.strip_prefix(o) + "  (in checkpoints)") if o.startswith(wf.CKPT_PREFIX) else o)
             self.an_clip.fill(self._files("text_encoders"), p.get("clip", ""))
             self.an_vae.fill(self._files("vae"), p.get("vae", ""))
+        self.hires_up.fill(self._files("upscale_models"), self.st.get("hires_upscaler", ""))
         loras = self._files("loras")
         for row, d in zip(self.lora_rows, p["loras"]):
             row.set(d, loras)
@@ -725,6 +850,20 @@ class ImagesWidget(QWidget):
             st["seed"] = 0
         st["random_seed"] = self.random_seed.isChecked()
         st["batch"], st["runs"] = self.batch.value(), self.runs.value()
+        st["mode"] = self.mode.currentData() or "txt2img"
+        shown = getattr(self, "_shown_mode", st["mode"])
+        if shown == "inpaint":
+            st["inpaint_denoise"] = round(self.denoise.value(), 2)
+        elif shown == "img2img":
+            st["i2i_denoise"] = round(self.denoise.value(), 2)
+        st["mask_grow"] = self.mask_grow.value()
+        st["hires_on"] = self.hires_on.isChecked()
+        st["hires_scale"] = round(self.hires_scale.value(), 2)
+        st["hires_denoise"] = round(self.hires_denoise.value(), 2)
+        st["hires_upscaler"] = self.hires_up.value()
+        st["hires_method"] = self.hires_method.currentData() or "lanczos"
+        st["keep_base"] = self.keep_base.isChecked()
+        p["hires_steps"] = self.hires_steps.value()
         if t == "checkpoint":
             p["model"], p["vae"] = self.ck_model.value(), self.ck_vae.value()
             p["clip_skip"] = int(self.ck_skip.currentData())
@@ -801,6 +940,16 @@ class ImagesWidget(QWidget):
         flux = t == "diffusion" and (self.df_ctype.currentData() == "flux" or bool(self.df_clip2.value()))
         self.df_guid.setEnabled(flux)
         self.df_guid_help.setEnabled(flux)
+        on = self.hires_on.isChecked()
+        self.hires_box.setEnabled(on)
+        if on:
+            bw, bh = self._base_size()
+            w, h = wf.hires_size(bw, bh, self.hires_scale.value())
+            how = "upscale model, then resized" if self.hires_up.value() else "plain resize"
+            self.hires_help.setText(f"Final size about {w} × {h} ({how}, then re-made at the strength above). "
+                                    "Needs more graphics memory and time.")
+        else:
+            self.hires_help.setText("Off - pictures are saved at the size above.")
 
     def _sync_size_preset(self) -> None:
         wh = (self.width_.value(), self.height_.value())
@@ -943,6 +1092,8 @@ class ImagesWidget(QWidget):
                 self.state.setText("Start the image engine first - the lists come from ComfyUI.")
             return
         self.lists_note.setText("Reading the model folders…")
+        self._lists_loading = True
+        self._update_gen_button()
 
         def work():
             try:
@@ -954,6 +1105,8 @@ class ImagesWidget(QWidget):
         threading.Thread(target=work, daemon=True).start()
 
     def _on_lists(self, info, fp) -> None:
+        self._lists_loading = False
+        self._update_gen_button()
         if info is None:
             self.lists_note.setText(f"⚠ Couldn't read the lists from ComfyUI: {fp}")
             return
@@ -971,37 +1124,7 @@ class ImagesWidget(QWidget):
 
     def _auto_pick(self) -> None:
         """Fill empty / missing picks with the file each type expects, if it's there."""
-        if not self.info:
-            return
-        changed = False
-        for t in wf.TYPES:
-            p = self.st["per_type"][t]
-            d = wf.DEFAULTS[t]
-            if t == "checkpoint":
-                lst = wf.file_list(self.info, "checkpoints")
-                if p["model"] not in lst and lst:
-                    good = [x for x in lst if not models.re.search(r"anima", x, models.re.I)]
-                    p["model"] = (good or lst)[0]
-                    changed = True
-                continue
-            for field, folder, pat in (("clip", "text_encoders", r"qwen3vl.?4b" if t == "diffusion" else r"qwen.?3.?0?\.?6b"),
-                                       ("vae", "vae", r"qwen.?image.?vae")):
-                lst = wf.file_list(self.info, folder)
-                if p.get(field) not in lst:
-                    pick = models.pick_default(lst, d[field], pat)
-                    if pick:
-                        p[field] = pick
-                        changed = True
-            lst = wf.anima_models(self.info) if t == "anima" else wf.file_list(self.info, "diffusion_models")
-            if p["model"] not in lst and lst:
-                if t == "anima":
-                    pick = next((x for x in lst if models.re.search(r"anima", x, models.re.I)), "")
-                else:
-                    pick = next((x for x in lst if not models.re.search(r"anima", x, models.re.I)), "")
-                if pick:
-                    p["model"] = pick
-                    changed = True
-        if changed:
+        if self.info and models.fill_picks(self.st, self.info):
             self.load_form()
             self.store_settings()
 
@@ -1046,10 +1169,19 @@ class ImagesWidget(QWidget):
         QDesktopServices.openUrl(QUrl(ImageEngine.address()))
 
     # =========================================================================== generate
+    def _update_gen_button(self) -> None:
+        """Generate is only pressable when it can work: not busy, no download, model lists not half-read."""
+        ok = not self.busy and not self._download and not self._lists_loading
+        self.btn_gen.setEnabled(ok)
+        self.btn_gen.setToolTip("" if ok or self.busy else "Reading the model lists from ComfyUI - one moment…")
+
     def generate(self) -> None:
         if self.busy:
             return
-        self.store_settings()
+        if self._lists_loading:
+            self.state.setText("Still reading the model lists from ComfyUI - Generate works in a moment.")
+            return
+        self.store_settings()                  # what the form shows right now is what gets made
         if not self.st.get("prompt", "").strip():
             self.state.setText("Type a prompt first - describe the picture you want.")
             self.prompt.setFocus()
@@ -1093,6 +1225,9 @@ class ImagesWidget(QWidget):
                 fp = ImageEngine.folder_paths()
                 if need_start or self.info is None:
                     self.b.lists.emit(info, fp)
+                # the lists may have arrived only now (engine just started): fill picks that are still
+                # empty the same way the form does, so the first Generate never says "pick a model"
+                models.fill_picks(settings, info, only_empty=True)
                 miss = models.missing_files(settings, info)
                 if miss:
                     for m in miss:
@@ -1102,7 +1237,8 @@ class ImagesWidget(QWidget):
                     return
                 res = generate.run(ImageEngine.client(), settings, info, out, prefix, self.b.progress.emit,
                                    self.b.image.emit, self.cancel)
-                self.b.done.emit(len(res))
+                self._bases_saved = sum(1 for r in res if r.kind == "base")
+                self.b.done.emit(len(res) - self._bases_saved)
             except generate.Cancelled:
                 self.b.failed.emit("Cancelled", "")
             except generate.GenerateError as e:
@@ -1118,7 +1254,7 @@ class ImagesWidget(QWidget):
 
     def _set_busy(self, on: bool) -> None:
         self.busy = on
-        self.btn_gen.setEnabled(not on)
+        self._update_gen_button()
         self.btn_cancel.setEnabled(on)
         self.bar.setVisible(on)
         if on:
@@ -1149,7 +1285,8 @@ class ImagesWidget(QWidget):
     def _on_image(self, res) -> None:
         self.last_seed = res.seed
         self.btn_last_seed.setEnabled(True)
-        entry = {"path": res.path, "seed": res.seed, "settings": res.settings, "created": res.created}
+        entry = {"path": res.path, "seed": res.seed, "settings": res.settings, "created": res.created,
+                 "kind": getattr(res, "kind", "final")}
         self.gallery.append(entry)
         self.gallery = self.gallery[-GALLERY_MAX:]
         _write_json(gallery_path(), self.gallery)
@@ -1158,7 +1295,11 @@ class ImagesWidget(QWidget):
     def _on_done(self, n: int) -> None:
         self._set_busy(False)
         self.engine_toggle.refresh()
-        self.state.setText(f"✔ Saved {n} picture{'s' if n != 1 else ''} to {self.out_dir.path() or default_out_dir()}")
+        b = getattr(self, "_bases_saved", 0)
+        extra = f" (+{b} from before the hires pass)" if b else ""
+        self.state.setText(f"✔ Saved {n} picture{'s' if n != 1 else ''}{extra} to "
+                           f"{self.out_dir.path() or default_out_dir()}")
+        self._update_source()
         try:     # a finished picture proves an add-on update works (its backup can go later)
             from swale.core.components import note_success
             note_success("addon-images")
@@ -1225,7 +1366,7 @@ class ImagesWidget(QWidget):
         self._download = models.Download(m["url"], dest)
         self.bar.show()
         self.bar.setValue(0)
-        self.btn_gen.setEnabled(False)
+        self._update_gen_button()
         self.btn_cancel.setEnabled(True)
         self.btn_cancel.clicked.disconnect()
         self.btn_cancel.clicked.connect(lambda: self._download and self._download.cancel.set())
@@ -1247,7 +1388,7 @@ class ImagesWidget(QWidget):
     def _dl_done(self, path: str, err: str) -> None:
         self._download = None
         self.bar.hide()
-        self.btn_gen.setEnabled(True)
+        self._update_gen_button()
         self.btn_cancel.setEnabled(False)
         self.btn_cancel.clicked.disconnect()
         self.btn_cancel.clicked.connect(self.cancel_job)
@@ -1275,7 +1416,8 @@ class ImagesWidget(QWidget):
         st = copy.deepcopy(self.st)
         self.presets[name] = {"type": st["type"], "prompt": st["prompt"], "seed": st["seed"],
                               "random_seed": st["random_seed"], "batch": st["batch"], "runs": st["runs"],
-                              "values": st["per_type"][st["type"]]}
+                              "values": st["per_type"][st["type"]],
+                              **{k: st[k] for k in HIRES_KEYS}}
         _write_json(presets_path(), self.presets)
         self._refresh_presets(name)
 
@@ -1286,7 +1428,7 @@ class ImagesWidget(QWidget):
         self.collect()
         t = pr.get("type") if pr.get("type") in wf.TYPES else "checkpoint"
         self.st["type"] = t
-        for k in ("prompt", "seed", "random_seed", "batch", "runs"):
+        for k in ("prompt", "seed", "random_seed", "batch", "runs") + HIRES_KEYS:
             if k in pr:
                 self.st[k] = pr[k]
         merged = wf.normalize({"type": t, "per_type": {t: pr.get("values", {})}})
@@ -1315,6 +1457,138 @@ class ImagesWidget(QWidget):
             self.random_seed.setChecked(False)
             self.seed.setText(str(self.last_seed))
 
+    # =========================================================================== start from (img2img / inpaint)
+    def _show_denoise(self) -> None:
+        m = self.st.get("mode", "txt2img")
+        self._shown_mode = m
+        self.denoise.blockSignals(True)
+        self.denoise.setValue(float(self.st.get("inpaint_denoise" if m == "inpaint" else "i2i_denoise",
+                                                0.85 if m == "inpaint" else 0.6)))
+        self.denoise.blockSignals(False)
+
+    def _mode_changed(self, _i: int) -> None:
+        if self._loading:
+            return
+        self.collect()                                   # keeps the denoise of the mode shown so far
+        self.st["mode"] = self.mode.currentData() or "txt2img"
+        self._show_denoise()
+        self._update_source()
+        self._update_hints()
+        self.store_settings()
+
+    def _base_size(self) -> tuple[int, int]:
+        m = self.mode.currentData() or "txt2img"
+        path = self.st.get("init_image") or ""
+        if m != "txt2img" and path:
+            from PySide6.QtGui import QImageReader
+            sz = QImageReader(path).size()
+            if sz.isValid() and sz.width() > 0:
+                return wf.fit_size(sz.width(), sz.height())
+        return wf.snap(self.width_.value(), 8), wf.snap(self.height_.value(), 8)
+
+    def _update_source(self) -> None:
+        m = self.mode.currentData() or "txt2img"
+        path = self.st.get("init_image") or ""
+        have = bool(path) and Path(path).exists()
+        on = m != "txt2img"
+        self.src_box.setVisible(on)
+        self.f_denoise.setVisible(on)
+        self.f_grow.setVisible(m == "inpaint")
+        self.btn_paint.setVisible(m == "inpaint")
+        self.btn_paint.setEnabled(have)
+        self.btn_src_clear.setEnabled(bool(path))
+        self.btn_src_result.setEnabled(self.gal.currentItem() is not None or self.gal.count() > 0)
+        if m == "txt2img":
+            self.mode_help.setText("A brand-new picture from your prompt. Choose a picture here to change an "
+                                   "existing one instead.")
+        elif m == "img2img":
+            self.mode_help.setText("Makes a new picture that keeps the look and layout of your picture. Works with "
+                                   "every model type.")
+            self.denoise_help.setText("0.3-0.5 keeps it close to your picture; 0.6-0.8 changes more; 1.0 ignores "
+                                      "it. The prompt still matters - describe what should be there.")
+        else:
+            self.mode_help.setText("Only the part you paint is made again; the rest of the picture stays exactly "
+                                   "as it is. Works with every model type (normal checkpoints, Krea 2 / Flux "
+                                   "and Anima).")
+            self.denoise_help.setText("How much the painted part may change. 0.75-1.0 for something new there; "
+                                      "0.4-0.6 to just fix it up. Describe the painted part in the prompt.")
+        if on:
+            if have:
+                w, h = self._base_size()
+                if m == "inpaint":
+                    from .painter import mask_preview
+                    pm = mask_preview(path, self.st.get("mask_image") or "", 150)
+                    painted = bool(self.st.get("mask_image")) and Path(self.st["mask_image"]).exists()
+                    note = "" if painted else "\n\n⚠ Nothing painted yet - press Paint area…"
+                else:
+                    pm = QPixmap(path).scaled(150, 150, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                    note = ""
+                self.src_thumb.setPixmap(pm)
+                self.src_name.setText(f"{Path(path).name}\nWorks at {w} × {h} (the Size setting isn't used; "
+                                      f"pictures bigger than {wf.MAX_SIDE} are shrunk).{note}")
+            else:
+                self.src_thumb.setPixmap(QPixmap())
+                self.src_thumb.setText("No picture chosen")
+                self.src_name.setText(f"⚠ Can't find {path}" if path else
+                                      "Choose a picture file, or select one in Results and press Use selected "
+                                      "result.")
+        self.f_size.setEnabled(not on)
+
+    def set_source(self, path: str, mode: str | None = None) -> None:
+        """Start from this picture (keeps image to image / inpainting, or switches to ``mode``)."""
+        self.collect()
+        if path != self.st.get("init_image"):
+            self.st["mask_image"] = ""
+        self.st["init_image"] = path
+        if mode:
+            self.st["mode"] = mode
+        elif self.st.get("mode") == "txt2img":
+            self.st["mode"] = "img2img"
+        self.load_form()
+        self.store_settings()
+        self.state.setText(f"Starting picture: {Path(path).name}")
+
+    def _pick_source(self) -> None:
+        from PySide6.QtWidgets import QFileDialog
+        start = str(Path(self.st.get("init_image") or self.out_dir.path() or default_out_dir()).parent
+                    if self.st.get("init_image") else (self.out_dir.path() or default_out_dir()))
+        path, _ = QFileDialog.getOpenFileName(self, "Choose a starting picture", start,
+                                              "Pictures (*.png *.jpg *.jpeg *.webp *.bmp)")
+        if path:
+            self.set_source(path)
+
+    def _source_from_selected(self) -> None:
+        it = self.gal.currentItem() or (self.gal.item(0) if self.gal.count() else None)
+        if it is None:
+            self.state.setText("Select a picture in Results first.")
+            return
+        self.set_source(it.data(Qt.UserRole)["path"])
+
+    def clear_source(self) -> None:
+        self.collect()
+        self.st["init_image"] = ""
+        self.st["mask_image"] = ""
+        self.load_form()
+        self.store_settings()
+
+    def paint_mask(self) -> None:
+        from .painter import MaskPainter
+        path = self.st.get("init_image") or ""
+        if not path or not Path(path).exists():
+            self.state.setText("Choose a starting picture first.")
+            return
+        d = MaskPainter(path, self.st.get("mask_image") or "", self)
+        self._painter = d                   # (tests reach it here)
+        if d.exec() == MaskPainter.Accepted and d.saved_path:
+            self.set_mask(d.saved_path)
+
+    def set_mask(self, mask_path: str) -> None:
+        self.collect()
+        self.st["mask_image"] = mask_path
+        self.st["mode"] = "inpaint"
+        self.load_form()
+        self.store_settings()
+
     # =========================================================================== gallery
     def _load_gallery(self) -> None:
         self.gallery = [g for g in self.gallery if g.get("path") and Path(g["path"]).exists()][-GALLERY_MAX:]
@@ -1332,8 +1606,9 @@ class ImagesWidget(QWidget):
         st = g.get("settings") or {}
         t = st.get("type", "")
         model = wf.strip_prefix(((st.get("per_type") or {}).get(t) or {}).get("model", ""))
-        it.setToolTip(f"{Path(g['path']).name}\nSeed {g.get('seed')}\n{wf.TYPE_LABELS.get(t, t)}: {model}\n\n"
-                      f"{(st.get('prompt') or '')[:300]}")
+        base = "\n(before the hires pass)" if g.get("kind") == "base" else ""
+        it.setToolTip(f"{Path(g['path']).name}{base}\nSeed {g.get('seed')}\n{wf.TYPE_LABELS.get(t, t)}: {model}\n\n"
+                      f"{(st.get('prompt') or '')[:300]}\n\nDouble-click to view.")
         it.setData(Qt.UserRole, g)
         if front:
             self.gal.insertItem(0, it)
@@ -1348,27 +1623,88 @@ class ImagesWidget(QWidget):
         it = self.gal.itemAt(pos)
         if not it:
             return
+        self.gal_menu(it).exec(self.gal.mapToGlobal(pos))
+
+    def gal_menu(self, it) -> QMenu:
+        """The right-click menu of one result."""
         g = it.data(Qt.UserRole)
         m = QMenu(self)
-        m.addAction("Open picture", lambda: self._open_file(g["path"]))
+        m.addAction("View in Swale", lambda: self.open_viewer(it))
+        m.addAction("Open in other app", lambda: self._open_file(g["path"]))
         m.addAction("Open its folder", lambda: open_folder(str(Path(g["path"]).parent)))
-        m.addAction("Use these settings again", lambda: self.reuse(g))
+        m.addSeparator()
+        m.addAction("Reuse settings", lambda: self.reuse(g))
+        m.addAction("Use as starting picture", lambda: self.set_source(g["path"]))
+        m.addAction("Inpaint (paint an area to change)…", lambda: (self.set_source(g["path"], "inpaint"),
+                                                                     self.paint_mask()))
         m.addAction(f"Copy seed ({g.get('seed')})", lambda: QApplication.clipboard().setText(str(g.get("seed"))))
         m.addSeparator()
         m.addAction("Remove from this list", lambda: self._remove_item(it))
-        m.exec(self.gal.mapToGlobal(pos))
+        return m
+
+    def gallery_entries(self) -> list[dict]:
+        """The Results list in the order shown (newest first)."""
+        return [self.gal.item(i).data(Qt.UserRole) for i in range(self.gal.count())]
+
+    def open_viewer(self, it=None) -> None:
+        from .viewer import ImageViewer
+        if it is None or isinstance(it, bool):
+            it = self.gal.currentItem() or (self.gal.item(0) if self.gal.count() else None)
+        if it is None:
+            return
+        entries = self.gallery_entries()
+        i = self.gal.row(it)
+        if self._viewer is not None:
+            self._viewer.close()
+        v = ImageViewer(entries, i, self)
+        v.reuse.connect(self.reuse)
+        v.use_as_start.connect(lambda g: self.set_source(g["path"]))
+        v.setAttribute(Qt.WA_DeleteOnClose)
+        v.destroyed.connect(lambda *_: setattr(self, "_viewer", None))
+        self._viewer = v
+        v.show()
+
+    def _load_meta_dialog(self) -> None:
+        from PySide6.QtWidgets import QFileDialog
+        path, _ = QFileDialog.getOpenFileName(self, "Load settings from a picture", self.out_dir.path() or
+                                              default_out_dir(), "Pictures (*.png)")
+        if path:
+            self.reuse_file(path)
+
+    def reuse_file(self, path: str) -> bool:
+        m = meta.read(path)
+        if not m or not isinstance(m.get("settings"), dict):
+            self.state.setText(f"⚠ {Path(path).name} has no Swale settings stored in it (only pictures Swale "
+                               "made from this version on carry them).")
+            return False
+        self.reuse({"path": path, "seed": m.get("seed"), "settings": m["settings"]})
+        return True
 
     def reuse(self, g: dict) -> None:
-        st = wf.normalize(g.get("settings"))
+        """Put a finished picture's prompt, negative prompt, seed and every setting back into the form."""
+        from .viewer import settings_of
+        raw = settings_of(g)
+        if not raw:
+            self.state.setText(f"⚠ No settings stored for {Path(g.get('path', '')).name}.")
+            return
+        st = wf.normalize(raw)
         self.collect()
         t = st["type"]
         self.st["type"] = t
         self.st["per_type"][t] = st["per_type"][t]
-        self.st.update(prompt=st["prompt"], seed=int(g.get("seed") or 0), random_seed=False,
-                       batch=st["batch"], runs=1)
+        seed = g.get("seed") if g.get("seed") is not None else st.get("seed")
+        self.st.update(prompt=st["prompt"], seed=int(seed or 0), random_seed=False, batch=st["batch"], runs=1)
+        for k in HIRES_KEYS + ("i2i_denoise", "inpaint_denoise", "mask_grow"):
+            self.st[k] = st[k]
+        src = st.get("init_image") or ""
+        if st["mode"] != "txt2img" and src and Path(src).exists() and \
+                (st["mode"] != "inpaint" or Path(st.get("mask_image") or "").exists()):
+            self.st.update(mode=st["mode"], init_image=src, mask_image=st.get("mask_image") or "")
+        else:
+            self.st["mode"] = "txt2img"
         self.load_form()
         self.store_settings()
-        self.state.setText(f"Settings of {Path(g['path']).name} loaded (seed {g.get('seed')}).")
+        self.state.setText(f"Settings of {Path(g.get('path', '')).name} loaded (seed {seed}).")
 
     def _remove_item(self, it) -> None:
         g = it.data(Qt.UserRole)

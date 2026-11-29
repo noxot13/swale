@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from . import workflows as wf
+from . import meta, workflows as wf
 from .api import ComfyClient, ComfyError
 
 
@@ -28,12 +29,16 @@ class Result:
     seed: int
     settings: dict
     created: float = field(default_factory=time.time)
+    kind: str = "final"                 # "final" | "base" (the un-upscaled picture of a hires job)
 
 
 LOADERS = {"ckpt": "Loading the checkpoint…", "unet": "Loading the diffusion model…", "model": "Loading the model…",
            "clip": "Loading the text encoder…", "vae": "Loading the VAE…", "pos": "Reading the prompt…",
            "neg": "Reading the negative prompt…", "decode": "Turning it into a picture…",
-           "save": "Saving…"}
+           "save": "Saving…", "src": "Loading your picture…", "encode": "Reading your picture…",
+           "up_loader": "Loading the upscale model…", "upscale": "Upscaling…", "resize": "Resizing for the hires pass…",
+           "encode2": "Preparing the hires pass…", "decode2": "Turning it into a picture…",
+           "composite": "Pasting the painted area back…"}
 
 
 def unique_path(folder: Path, stem: str, ext: str = ".png") -> Path:
@@ -43,6 +48,63 @@ def unique_path(folder: Path, stem: str, ext: str = ".png") -> Path:
         p = folder / f"{stem} ({n}){ext}"
         n += 1
     return p
+
+
+def _png_of(img) -> bytes:
+    from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+    ba = QByteArray()
+    buf = QBuffer(ba)
+    buf.open(QIODevice.WriteOnly)
+    img.save(buf, "PNG")
+    buf.close()
+    return bytes(ba.data())
+
+
+def prepare_inputs(client: ComfyClient, s: dict) -> dict | None:
+    """Image to image / inpainting: shrink the starting picture (and the painted mask) to a working
+    size and send them to ComfyUI. Returns build_graph's ``inputs`` (None for a new picture)."""
+    mode = s.get("mode") or "txt2img"
+    if mode == "txt2img":
+        return None
+    from PySide6.QtGui import QImage
+    from PySide6.QtCore import Qt
+    path = s.get("init_image") or ""
+    if not path:
+        raise GenerateError("Pick a starting picture first (Start from → Choose picture…).")
+    img = QImage(path)
+    if img.isNull():
+        raise GenerateError(f"Can't open the starting picture: {path}")
+    w, h = wf.fit_size(img.width(), img.height())
+    work = img.convertToFormat(QImage.Format_RGB888)
+    if (w, h) != (img.width(), img.height()):
+        work = work.scaled(w, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    data = _png_of(work)
+    out = {"size": (w, h)}
+    try:
+        out["image"] = client.upload_image(data, f"swale_{hashlib.sha1(data).hexdigest()[:16]}.png")
+        if mode == "inpaint":
+            m = QImage(s.get("mask_image") or "")
+            if m.isNull():
+                raise GenerateError("Paint over the part you want changed first (Paint area…).")
+            m = m.convertToFormat(QImage.Format_Grayscale8).scaled(w, h, Qt.IgnoreAspectRatio,
+                                                                   Qt.SmoothTransformation)
+            if not mask_has_paint(m):
+                raise GenerateError("The painted area is empty - paint over the part you want changed first.")
+            md = _png_of(m.convertToFormat(QImage.Format_RGB888))
+            out["mask"] = client.upload_image(md, f"swale_mask_{hashlib.sha1(md).hexdigest()[:16]}.png")
+    except ComfyError as e:
+        raise GenerateError(str(e)) from None
+    return out
+
+
+def mask_has_paint(m) -> bool:
+    """True if a grayscale mask QImage has any painted (light) pixel."""
+    step = max(1, min(m.width(), m.height()) // 256)
+    for y in range(0, m.height(), step):
+        line = bytes(m.constScanLine(y))[:m.width()]
+        if max(line[::step] or b"\0") > 127:
+            return True
+    return False
 
 
 def run(client: ComfyClient, settings: dict, info: dict, out_dir: Path, prefix: str,
@@ -58,11 +120,15 @@ def run(client: ComfyClient, settings: dict, info: dict, out_dir: Path, prefix: 
     except (ComfyError, OSError):
         client.close()                       # progress falls back to polling
     try:
+        inputs = prepare_inputs(client, s)
         for r in range(runs):
             if cancel.is_set():
                 raise Cancelled()
             seed = wf.new_seed() if (s.get("random_seed", True) and r) else seed0 + r
-            graph = wf.build_graph(s, seed, info)
+            try:
+                graph = wf.build_graph(s, seed, info, inputs=inputs)
+            except ValueError as e:
+                raise GenerateError(str(e)) from None
             probs = wf.validate(graph, info)
             if probs:
                 raise GenerateError("The job doesn't fit this ComfyUI:\n" + "\n".join(probs))
@@ -77,17 +143,24 @@ def run(client: ComfyClient, settings: dict, info: dict, out_dir: Path, prefix: 
             outputs = _follow(client, pid, s, progress, cancel, label, r, runs)
             snap = copy.deepcopy(s)
             snap["seed"] = seed
-            for i, img in enumerate(outputs):
-                data = client.view(img.get("filename", ""), img.get("subfolder", ""), img.get("type", "temp"))
-                stamp = time.strftime("%Y%m%d-%H%M%S")
-                path = unique_path(out_dir, f"{prefix or 'Swale'}_{stamp}_{seed}" + (f"_{i + 1}" if len(outputs) > 1 else ""))
-                path.write_bytes(data)
-                res = Result(str(path), seed, snap)
-                results.append(res)
-                on_image(res)
+            snap["random_seed"] = False
+            finals = [i for i in outputs if i.get("node") != "basepreview"]
+            bases = [i for i in outputs if i.get("node") == "basepreview"] if s.get("hires_on") else []
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            for kind, group in (("base", bases), ("final", finals)):
+                for i, img in enumerate(group):
+                    data = client.view(img.get("filename", ""), img.get("subfolder", ""), img.get("type", "temp"))
+                    data = meta.embed(data, {"app": "Swale AI Images", "seed": seed, "kind": kind, "settings": snap})
+                    stem = f"{prefix or 'Swale'}_{stamp}_{seed}" + (f"_{i + 1}" if len(group) > 1 else "")
+                    path = unique_path(out_dir, stem + ("_base" if kind == "base" else ""))
+                    path.write_bytes(data)
+                    res = Result(str(path), seed, snap, kind=kind)
+                    results.append(res)
+                    on_image(res)
     finally:
         client.close()
-    progress(100.0, f"Done - {len(results)} picture{'s' if len(results) != 1 else ''} saved")
+    n = sum(1 for x in results if x.kind == "final")
+    progress(100.0, f"Done - {n} picture{'s' if n != 1 else ''} saved")
     return results
 
 
@@ -97,6 +170,11 @@ def _follow(client: ComfyClient, pid: str, s: dict, progress, cancel: threading.
     images: list[dict] = []
     span = 100.0 / runs
     base = r * span
+    top = [base]
+
+    def say(v: float, text: str) -> None:        # the bar never runs backwards (hires = two passes)
+        top[0] = max(top[0], v)
+        progress(top[0], text)
     progress(base, label + "Waiting for ComfyUI…")
     ws = client._ws
     last_poll = 0.0
@@ -129,12 +207,18 @@ def _follow(client: ComfyClient, pid: str, s: dict, progress, cancel: threading.
                 if node is None and d.get("prompt_id") == pid:
                     break
                 if node in LOADERS:
-                    progress(base + span * (0.95 if node in ("decode", "save") else 0.02), label + LOADERS[node])
+                    late = ("decode2", "save") if s.get("hires_on") else ("decode", "save", "composite")
+                    say(base + span * (0.95 if node in late else 0.02), label + LOADERS[node])
             elif typ == "progress":
                 v, mx = int(d.get("value", 0)), max(1, int(d.get("max", 1)))
-                progress(base + span * (0.05 + 0.9 * v / mx), label + f"Step {v} of {mx}")
+                if not s.get("hires_on"):
+                    say(base + span * (0.05 + 0.9 * v / mx), label + f"Step {v} of {mx}")
+                elif d.get("node") == "sampler2":
+                    say(base + span * (0.65 + 0.3 * v / mx), label + f"Hires pass: step {v} of {mx}")
+                else:
+                    say(base + span * (0.05 + 0.6 * v / mx), label + f"Step {v} of {mx}")
             elif typ == "executed" and d.get("prompt_id") == pid:
-                images += (d.get("output") or {}).get("images") or []
+                images += [dict(i, node=d.get("node")) for i in (d.get("output") or {}).get("images") or []]
             elif typ == "execution_error" and d.get("prompt_id") == pid:
                 m = d.get("exception_message") or "ComfyUI hit an error."
                 node = wf.nice_node(str(d.get("node_id") or ""))
@@ -162,8 +246,8 @@ def _follow(client: ComfyClient, pid: str, s: dict, progress, cancel: threading.
     if not images:   # outputs from the history (cached runs don't always send 'executed')
         try:
             h = client.history(pid)
-            for out in (h.get("outputs") or {}).values():
-                images += out.get("images") or []
+            for node, out in (h.get("outputs") or {}).items():
+                images += [dict(i, node=node) for i in out.get("images") or []]
         except ComfyError:
             pass
     if not images:

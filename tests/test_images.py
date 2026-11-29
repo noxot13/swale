@@ -116,7 +116,7 @@ def main() -> int:  # noqa: C901
         assert SIDEBAR_GLYPHS["AI Images"]
         a = [x for x in official.official_addons() if x.id == "images"][0]
         pages = sorted(p.name for p in a.notes_dir().glob("*.md"))
-        assert len(pages) == 4, pages
+        assert len(pages) == 5, pages
         assert not a.is_installed()
         src = "".join(p.read_text() for p in (ROOT / "swale/addons/official/images").glob("*.py"))
         for bad in ("Ly" + "ri", "#7c4dff", "purple", "violet"):
@@ -258,7 +258,7 @@ def main() -> int:  # noqa: C901
         assert g["unet"]["class_type"] == "UNETLoader" and g["vae"]["inputs"]["vae_name"] == "qwen_image_vae.safetensors"
         assert g["neg"]["class_type"] == "ConditioningZeroOut" and "guidance" not in g
         assert g["lora1"]["class_type"] == "LoraLoaderModelOnly"
-        assert (g["sampler"]["inputs"]["steps"], g["sampler"]["inputs"]["cfg"]) == (8, 1.0)
+        assert (g["sampler"]["inputs"]["steps"], g["sampler"]["inputs"]["cfg"]) == (24, 1.0)
         f = S("diffusion", model="flux1-dev.safetensors", clip="clip_l.safetensors", clip2="t5xxl_fp8_e4m3fn.safetensors",
               clip_type="flux", vae="ae.safetensors", guidance=3.5)
         g = wf.build_graph(f, 1, OI)
@@ -315,6 +315,120 @@ def main() -> int:  # noqa: C901
         assert s["per_type"]["diffusion"]["clip_type"] == "krea2"
         assert wf.normalize("nonsense")["type"] == "checkpoint" and wf.normalize({"type": "zzz"})["type"] == "checkpoint"
         assert wf.snap(833, 8) == 832 and wf.snap(10) == 64
+        return "ok"
+
+    # ---------------------------------------------------------------- 0.5.2: defaults, hires, img2img, inpaint
+    @check("defaults per model type (Checkpoint 28/6/dpmpp_2m karras, Krea 2/Flux 24/1/3.5 euler simple, Anima 10/1); changed values are kept")
+    def _():
+        want = {"checkpoint": (28, 6.0, "dpmpp_2m", "karras", 832, 1216),
+                "diffusion": (24, 1.0, "euler", "simple", 832, 1216),
+                "anima": (10, 1.0, "euler", "simple", 832, 1216)}
+        for t, (st, cfg, sa, sc, w, h) in want.items():
+            d = wf.defaults_for(t)
+            assert (d["steps"], d["cfg"], d["sampler"], d["scheduler"], d["width"], d["height"]) == (st, cfg, sa, sc, w, h), (t, d)
+        assert wf.defaults_for("diffusion")["guidance"] == 3.5
+        fresh = wf.fresh_settings()
+        assert fresh["hires_on"] is False and fresh["mode"] == "txt2img"          # hires is off by default
+        # a value the user changed (even to the old default) is never overwritten by the new defaults
+        old = wf.normalize({"type": "diffusion", "per_type": {"diffusion": {"steps": 8, "height": 1248, "cfg": 1.5}}})
+        assert (old["per_type"]["diffusion"]["steps"], old["per_type"]["diffusion"]["height"],
+                old["per_type"]["diffusion"]["cfg"]) == (8, 1248, 1.5)
+        assert old["per_type"]["diffusion"]["hires_steps"] == 8 and old["per_type"]["checkpoint"]["hires_steps"] == 15
+        assert wf.normalize({"mode": "bogus"})["mode"] == "txt2img"
+        return "ok"
+
+    def hires_s(t, **kw):
+        s = S(t, model={"checkpoint": "ponyV6.safetensors", "diffusion": "krea2_turbo_fp8_scaled.safetensors",
+                        "anima": "anima-preview2.safetensors"}[t])
+        s.update(kw)
+        return wf.normalize(s)
+
+    @check("graphs: hires pass for every model type (resize -> VAEEncode -> second KSampler, seed + 1, keep base, upscale model)")
+    def _():
+        out = []
+        for t in wf.TYPES:
+            assert "sampler2" not in wf.build_graph(hires_s(t), 3, OI)              # off = no second pass
+            s = hires_s(t, hires_on=True, hires_scale=1.5, hires_denoise=0.4, keep_base=True)
+            g = wf.build_graph(s, 3, OI)
+            assert wf.validate(g, OI) == [], (t, wf.validate(g, OI))
+            assert g["resize"]["inputs"]["image"] == ["decode", 0]
+            assert (g["resize"]["inputs"]["width"], g["resize"]["inputs"]["height"]) == (1248, 1824), g["resize"]
+            assert g["encode2"]["inputs"]["pixels"] == ["resize", 0]
+            k2 = g["sampler2"]["inputs"]
+            assert k2["latent_image"] == ["encode2", 0] and k2["seed"] == 4 and k2["denoise"] == 0.4
+            assert k2["steps"] == wf.DEFAULTS[t]["hires_steps"] and k2["model"] == g["sampler"]["inputs"]["model"]
+            assert k2["positive"] == g["sampler"]["inputs"]["positive"] and k2["cfg"] == g["sampler"]["inputs"]["cfg"]
+            assert g["save"]["inputs"]["images"] == ["decode2", 0]
+            assert g["basepreview"] == {"class_type": "PreviewImage", "inputs": {"images": ["decode", 0]}}
+            g2 = wf.build_graph(wf.normalize(dict(s, keep_base=False, hires_upscaler="4x-UltraSharp.pth")), 3, OI)
+            assert wf.validate(g2, OI) == [], wf.validate(g2, OI)
+            assert "basepreview" not in g2 and g2["upscale"]["inputs"]["upscale_model"] == ["up_loader", 0]
+            assert g2["resize"]["inputs"]["image"] == ["upscale", 0]
+            out.append(f"{t} {len(g)} nodes")
+        assert models.missing_files(wf.normalize(dict(hires_s("checkpoint"), hires_on=True, hires_upscaler="nope.pth")),
+                                    OI)[0]["folder"] == "upscale_models"
+        assert wf.hires_size(832, 1216, 2) == (1664, 2432) and wf.fit_size(4000, 3000) == (2048, 1536)
+        return "; ".join(out)
+
+    @check("graphs: image to image for every model type (LoadImage -> VAEEncode -> KSampler denoise, batch copies)")
+    def _():
+        for t in wf.TYPES:
+            s = hires_s(t, mode="img2img", i2i_denoise=0.55, batch=3)
+            try:
+                wf.build_graph(s, 1, OI)
+                raise AssertionError("no picture accepted")
+            except ValueError as e:
+                assert "starting picture" in str(e)
+            inp = {"image": "swale/swale_abc.png", "size": (640, 960)}
+            g = wf.build_graph(s, 1, OI, inputs=inp)
+            assert wf.validate(g, OI) == [], (t, wf.validate(g, OI))
+            assert "latent" not in g and g["src"] == {"class_type": "LoadImage", "inputs": {"image": "swale/swale_abc.png"}}
+            assert g["encode"]["inputs"] == {"pixels": ["src", 0], "vae": g["decode"]["inputs"]["vae"]}
+            assert g["repeat"]["inputs"] == {"samples": ["encode", 0], "amount": 3}
+            assert g["sampler"]["inputs"]["latent_image"] == ["repeat", 0] and g["sampler"]["inputs"]["denoise"] == 0.55
+            assert "composite" not in g and g["save"]["inputs"]["images"] == ["decode", 0]
+            gh = wf.build_graph(wf.normalize(dict(s, hires_on=True, hires_scale=2)), 1, OI, inputs=inp)
+            assert (gh["resize"]["inputs"]["width"], gh["resize"]["inputs"]["height"]) == (1280, 1920)  # from the picture
+        return "ok"
+
+    @check("graphs: inpainting for every model type (mask -> grow -> SetLatentNoiseMask, pasted back with ImageCompositeMasked)")
+    def _():
+        for t in wf.TYPES:
+            s = hires_s(t, mode="inpaint", inpaint_denoise=0.9, mask_grow=8)
+            try:
+                wf.build_graph(s, 1, OI, inputs={"image": "swale/a.png", "size": (512, 512)})
+                raise AssertionError("no mask accepted")
+            except ValueError as e:
+                assert "Paint" in str(e)
+            inp = {"image": "swale/a.png", "mask": "swale/m.png", "size": (512, 768)}
+            g = wf.build_graph(s, 1, OI, inputs=inp)
+            assert wf.validate(g, OI) == [], (t, wf.validate(g, OI))
+            assert g["srcmask"]["inputs"] == {"image": "swale/m.png", "channel": "red"}
+            assert g["grow"]["inputs"]["mask"] == ["srcmask", 0] and g["grow"]["inputs"]["expand"] == 8
+            assert g["noisemask"]["inputs"] == {"samples": ["encode", 0], "mask": ["grow", 0]}
+            assert g["sampler"]["inputs"]["latent_image"] == ["noisemask", 0] and g["sampler"]["inputs"]["denoise"] == 0.9
+            c = g["composite"]["inputs"]
+            assert c["destination"] == ["src", 0] and c["source"] == ["decode", 0] and c["mask"] == ["grow", 0]
+            assert g["save"]["inputs"]["images"] == ["composite", 0]
+            g0 = wf.build_graph(wf.normalize(dict(s, mask_grow=0, hires_on=True)), 1, OI, inputs=inp)
+            assert "grow" not in g0 and g0["noisemask"]["inputs"]["mask"] == ["srcmask", 0]
+            assert g0["resize"]["inputs"]["image"] == ["composite", 0]       # hires after pasting back
+        return "ok"
+
+    @check("pictures carry their settings (PNG text chunk): embed + read back, ComfyUI's own chunks kept")
+    def _():
+        from swale.addons.official.images import meta
+        raw = fake_comfy.png(4, 4)
+        info = {"seed": 7, "settings": {"prompt": "ünïcode ✓", "type": "anima"}}
+        data = meta.embed(raw, info)
+        p = TMP / "meta.png"
+        p.write_bytes(meta.embed(data, dict(info, seed=8)))        # embedding again replaces, not adds
+        got = meta.read(p)
+        assert got["seed"] == 8 and got["settings"]["prompt"] == "ünïcode ✓"
+        assert p.read_bytes().count(b"swale-ai-images") == 1
+        from PySide6.QtGui import QImage
+        assert not QImage(str(p)).isNull()                          # still a valid picture
+        assert meta.embed(b"notpng", info) == b"notpng" and meta.read(TMP / "nope.png") is None
         return "ok"
 
     # ================================================================ models
@@ -574,6 +688,70 @@ time.sleep(60)
             E.stop()
         return f"{len(res) + len(res2)} pictures"
 
+    @check("generate over the API: hires + keep base saves both; image to image and inpainting upload picture + mask")
+    def _():
+        from PySide6.QtGui import QColor, QImage
+        from swale.addons.official.images import meta
+        E.start(timeout=30)
+        try:
+            out = TMP / "out2"
+            c = E.client()
+            info = E.object_info()
+            s = S("diffusion", model="krea2_turbo_fp8_scaled.safetensors", steps=4)
+            s.update(hires_on=True, keep_base=True, random_seed=False, seed=5)
+            prog = []
+            res = generate.run(c, s, info, out, "Swale", lambda p, t: prog.append((p, t)), lambda *_: None, threading.Event())
+            kinds = sorted(r.kind for r in res)
+            assert kinds == ["base", "final"], kinds
+            base = next(r for r in res if r.kind == "base")
+            assert base.path.endswith("_base.png") and meta.read(base.path)["kind"] == "base"
+            assert any(t.startswith("Hires pass: step") for _p, t in prog), prog
+            assert all(b[0] <= a[0] for b, a in zip(prog, prog[1:])), "the bar ran backwards"
+            fin = next(r for r in res if r.kind == "final")
+            m = meta.read(fin.path)
+            assert m["seed"] == 5 and m["settings"]["hires_on"] and m["settings"]["per_type"]["diffusion"]["steps"] == 4
+            # image to image: the picture is shrunk to fit + sent once
+            src = TMP / "big.png"
+            im = QImage(3000, 2000, QImage.Format_RGB32)
+            im.fill(QColor(40, 80, 120))
+            im.save(str(src))
+            s2 = S("checkpoint", model="sdxl_base.safetensors", steps=3)
+            s2.update(mode="img2img", init_image=str(src), runs=2, random_seed=False, seed=1)
+            res2 = generate.run(c, s2, info, out, "Swale", lambda *_: None, lambda *_: None, threading.Event())
+            assert len(res2) == 2
+            ups = json.loads(subprocess.run(["curl", "-s", f"127.0.0.1:{E.port}/fake/uploads"], capture_output=True,
+                                            text=True).stdout or "[]")
+            assert len(ups) == 1 and ups[0]["subfolder"] == "swale", ups          # 2 runs, sent once
+            sent = json.loads(subprocess.run(["curl", "-s", f"127.0.0.1:{E.port}/fake/prompts"], capture_output=True,
+                                             text=True).stdout or "[]")
+            assert sent[-1]["src"]["inputs"]["image"] == "swale/" + ups[0]["name"] and "latent" not in sent[-1]
+            # inpainting: picture + mask; an empty mask is refused in plain words
+            mask = TMP / "mask.png"
+            mk = QImage(3000, 2000, QImage.Format_Grayscale8)
+            mk.fill(0)
+            mk.save(str(mask))
+            s3 = dict(s2, mode="inpaint", mask_image=str(mask), runs=1)
+            try:
+                generate.run(c, s3, info, out, "Swale", lambda *_: None, lambda *_: None, threading.Event())
+                raise AssertionError("empty mask accepted")
+            except generate.GenerateError as e:
+                assert "painted area is empty" in str(e)
+            mk.fill(255)
+            mk.save(str(mask))
+            res3 = generate.run(c, s3, info, out, "Swale", lambda *_: None, lambda *_: None, threading.Event())
+            sent = json.loads(subprocess.run(["curl", "-s", f"127.0.0.1:{E.port}/fake/prompts"], capture_output=True,
+                                             text=True).stdout or "[]")
+            assert sent[-1]["srcmask"]["inputs"]["image"].startswith("swale/swale_mask_") and len(res3) == 1
+            try:
+                generate.run(c, dict(s2, init_image=str(TMP / "gone.png")), info, out, "Swale", lambda *_: None,
+                             lambda *_: None, threading.Event())
+                raise AssertionError("missing picture accepted")
+            except generate.GenerateError as e:
+                assert "Can't open the starting picture" in str(e)
+        finally:
+            E.stop()
+        return f"{len(res) + len(res2) + len(res3)} pictures"
+
     # ================================================================ private ComfyUI
     @check("private ComfyUI: newest release + pinned PyTorch build into Swale's folder; models live apart")
     def _():
@@ -799,6 +977,205 @@ time.sleep(60)
         assert json.loads(Path(HOME / ".config/swale/ai-images-presets.json").read_text())["Cabin"]["type"] == "checkpoint"
         return f"{len(pics)} pictures: {pics[0].name}"
 
+    @check("the tab: one form layout for every model type (label above control, help under it); 2 columns when wide")
+    def _():
+        tab = TAB
+        WIN.show()
+        WIN.show_tab("AI Images")
+        WIN.resize(1900, 1000)
+        pump(app, 0.5)
+        assert tab.area.columns == 2, tab.area.width()
+        left = {tab.area.card(k).geometry().x() for k in ("model", "settings", "hires")}
+        right = {tab.area.card(k).geometry().x() for k in ("prompt", "results", "generate")}
+        assert len(left) == 1 and len(right) == 1 and min(right) > max(left)
+        from swale.addons.official.images.cards import FIELD_MAX, Card, Field
+        for i in range(3):
+            tab.type.setCurrentIndex(i)
+            pump(app, 0.3)
+            page = tab.pages.currentWidget()
+            fields = [f for f in page.findChildren(Field)]
+            assert fields
+            for f in fields:
+                lg = f.label.mapTo(tab, f.label.rect().bottomLeft())
+                cg = f.control.mapTo(tab, f.control.rect().topLeft())
+                assert cg.y() >= lg.y() - 1 and abs(cg.x() - lg.x()) <= 2, (f.label.text(), lg, cg)   # label above
+                assert f.control.width() <= FIELD_MAX and f.control.height() >= 20, (f.label.text(), f.control.size())
+                if f.help is not None:
+                    hg = f.help.mapTo(tab, f.help.rect().topLeft())
+                    assert hg.y() >= cg.y() + f.control.height() - 1, f.label.text()   # help under the control
+                    assert f.help.height() >= f.help.heightForWidth(f.help.width()) - 1, f.label.text()  # not clipped
+            card = tab.area.card("model")
+            assert card.height() >= card.minimumSizeHint().height() - 1, (i, card.height())       # not squeezed
+        assert all(isinstance(c, Card) and c.card_id for c, _w, _o in tab.area.cards)
+        WIN.resize(1100, 900)
+        pump(app, 0.5)
+        assert tab.area.columns == 1
+        tab.type.setCurrentIndex(0)
+        return f"{len(tab.area.cards)} cards"
+
+    @check("the tab: Generate waits for the model lists (no 'pick a model' race); first click with an empty pick works")
+    def _():
+        tab = TAB
+        tab.batch.setValue(1)
+        tab.refresh_lists()
+        assert tab._lists_loading and not tab.btn_gen.isEnabled()
+        tab.generate()
+        assert not tab.busy and "Still reading the model lists" in tab.state.text()
+        assert pump(app, 10, until=lambda: not tab._lists_loading)
+        assert tab.btn_gen.isEnabled()
+        # the lists aren't known yet and the checkpoint pick is still empty: the first Generate must work
+        tab.info = None
+        tab.st["per_type"]["checkpoint"]["model"] = ""
+        tab.ck_model.fill(None, "")
+        tab.generate()
+        assert pump(app, 30, until=lambda: not tab.busy), tab.state.text()
+        assert tab.state.text().startswith("✔ Saved 1 picture"), tab.state.text()
+        assert tab.ck_model.value() == "sdxl_base.safetensors"
+        # the value shown at click time is what's used
+        tab.steps.setValue(7)
+        tab.generate()
+        assert pump(app, 30, until=lambda: not tab.busy)
+        sent = json.loads(subprocess.run(["curl", "-s", f"127.0.0.1:{E.port}/fake/prompts"], capture_output=True,
+                                         text=True).stdout or "[]")
+        assert sent[-1]["sampler"]["inputs"]["steps"] == 7
+        tab.steps.setValue(31)
+        return "ok"
+
+    @check("the tab: Reset gives the model type's defaults (keeps the model); hires pass + keep base from the form")
+    def _():
+        tab = TAB
+        tab.type.setCurrentIndex(1)
+        tab.steps.setValue(13)
+        tab.btn_reset.click()
+        assert (tab.steps.value(), tab.cfg.value(), tab.sampler.currentData(), tab.scheduler.currentData()) == \
+            (24, 1.0, "euler", "simple")
+        assert (tab.width_.value(), tab.height_.value(), tab.df_guid.value()) == (832, 1216, 3.5)
+        assert tab.df_model.value() == "krea2_turbo_fp8_scaled.safetensors"
+        tab.type.setCurrentIndex(0)
+        assert tab.steps.value() == 31                                      # the other type kept its own
+        assert not tab.hires_on.isChecked() and not tab.hires_box.isEnabled()
+        tab.hires_on.setChecked(True)
+        tab.hires_scale.setValue(2.0)
+        assert "1664 × 2432" in tab.hires_help.text(), tab.hires_help.text()
+        n0 = tab.gal.count()
+        tab.prompt.setPlainText("a lighthouse in a storm")
+        tab.generate()
+        assert pump(app, 30, until=lambda: not tab.busy), tab.state.text()
+        assert tab.state.text().startswith("✔ Saved 1 picture"), tab.state.text()
+        assert tab.gal.count() == n0 + 2                                   # the final picture + the base one
+        kinds = [tab.gal.item(i).data(Qt.UserRole).get("kind") for i in range(2)]
+        assert sorted(kinds) == ["base", "final"], kinds
+        assert "before the hires pass" in [tab.gal.item(i) for i in range(2) if kinds[i] == "base"][0].toolTip()
+        tab.hires_on.setChecked(False)
+        tab.store_settings()
+        st = json.loads((TMP / "settings.json").read_text())["img_settings"]
+        assert st["hires_scale"] == 2.0 and st["hires_on"] is False
+        return "ok"
+
+    @check("the tab: viewer (double-click): zoom, previous / next, settings shown, Reuse settings; right-click menu")
+    def _():
+        tab = TAB
+        from swale.addons.official.images.viewer import ImageViewer, describe
+        it = tab.gal.item(0)
+        tab.gal.itemDoubleClicked.emit(it)
+        v = tab._viewer
+        assert isinstance(v, ImageViewer) and v.isVisible() and v.i == 0
+        g = it.data(Qt.UserRole)
+        txt = v.info.toPlainText()
+        assert f"Seed: {g['seed']}" in txt and "a lighthouse in a storm" in txt and "Steps:" in txt, txt
+        assert "Hires pass" in describe(g)
+        v.set_zoom(1.0)
+        assert v.zoom_label.text() == "100%"
+        v.step_zoom(1)
+        assert v.current_zoom() > 1.0
+        v.set_zoom(0.0)
+        assert v.zoom_label.text().startswith("Fit")
+        v.go(1)
+        assert v.i == 1 and v.pos_label.text().startswith("2 of")
+        v.go(-5)
+        assert v.i == 0 and not v.btn_prev.isEnabled()
+        labels = [b.text() for b in v.findChildren(QPushButton)]
+        for want in ("Reuse settings", "Open in other app", "Use as starting picture", "◀  Previous", "Next  ▶"):
+            assert want in labels, labels
+        tab.prompt.setPlainText("changed")
+        tab.hires_on.setChecked(False)
+        tab.steps.setValue(12)
+        [b for b in v.findChildren(QPushButton) if b.text() == "Reuse settings"][0].click()
+        assert tab.prompt.toPlainText() == "a lighthouse in a storm" and tab.seed.text() == str(g["seed"])
+        assert tab.steps.value() == 31 and tab.hires_on.isChecked() and not tab.random_seed.isChecked()
+        v.close()
+        pump(app, 0.2)
+        m = tab.gal_menu(it)
+        acts = [a.text() for a in m.actions() if a.text()]
+        for want in ("View in Swale", "Open in other app", "Reuse settings", "Use as starting picture"):
+            assert want in acts, acts
+        # settings read back from the picture file itself (the list can be cleared)
+        tab.prompt.setPlainText("x")
+        assert tab.reuse_file(g["path"]) and tab.prompt.toPlainText() == "a lighthouse in a storm"
+        plain = TMP / "plain.png"
+        plain.write_bytes(fake_comfy.png())
+        assert not tab.reuse_file(str(plain)) and "no Swale settings" in tab.state.text()
+        tab.hires_on.setChecked(False)
+        return "ok"
+
+    @check("the tab: image to image from a result + inpainting with the brush (size, eraser, clear)")
+    def _():
+        tab = TAB
+        from PySide6.QtCore import QPointF
+        from swale.addons.official.images.painter import MaskPainter
+        tab.mode.setCurrentIndex(1)
+        assert tab.src_box.isVisible() or not tab.isVisible()
+        assert "Choose a picture" in tab.src_name.text()
+        tab.gal.setCurrentRow(0)
+        tab.btn_src_result.click()
+        src = tab.gal.item(0).data(Qt.UserRole)["path"]
+        assert tab.st["init_image"] == src and tab.t == "checkpoint" and tab.mode.currentData() == "img2img"
+        tab.denoise.setValue(0.45)
+        assert not tab.f_size.isEnabled()
+        tab.generate()
+        assert pump(app, 30, until=lambda: not tab.busy), tab.state.text()
+        assert tab.state.text().startswith("✔ Saved"), tab.state.text()
+        sent = json.loads(subprocess.run(["curl", "-s", f"127.0.0.1:{E.port}/fake/prompts"], capture_output=True,
+                                         text=True).stdout or "[]")
+        assert sent[-1]["sampler"]["inputs"]["denoise"] == 0.45 and "src" in sent[-1]
+        # inpainting: paint, erase, clear, paint again
+        tab.mode.setCurrentIndex(2)
+        assert tab.btn_paint.isEnabled() and tab.denoise.value() == 0.85          # each mode keeps its own strength
+        tab.generate()
+        assert pump(app, 10, until=lambda: not tab.busy)
+        assert "Paint" in tab.state.text(), tab.state.text()                     # nothing painted yet
+        d = MaskPainter(src, "", tab)
+        d.size.setValue(10)
+        assert d.canvas.brush == 10 and d.size_val.text() == "10 px"
+        d.canvas.stroke(QPointF(2, 2), QPointF(6, 6))
+        assert d.canvas.mask.pixelColor(4, 4).red() == 255
+        d.btn_erase.setChecked(True)
+        d.canvas.stroke(QPointF(4, 4), QPointF(4, 4))
+        assert d.canvas.mask.pixelColor(4, 4).red() == 0
+        d.btn_clear.click()
+        assert not generate.mask_has_paint(d.canvas.mask)
+        d.btn_erase.setChecked(False)
+        d.canvas.stroke(QPointF(1, 1), QPointF(7, 7))
+        path = d.save()
+        tab.set_mask(path)
+        assert tab.st["mask_image"] == path and tab.mode.currentData() == "inpaint"
+        tab.generate()
+        assert pump(app, 30, until=lambda: not tab.busy), tab.state.text()
+        assert tab.state.text().startswith("✔ Saved"), tab.state.text()
+        sent = json.loads(subprocess.run(["curl", "-s", f"127.0.0.1:{E.port}/fake/prompts"], capture_output=True,
+                                         text=True).stdout or "[]")
+        assert sent[-1]["composite"]["class_type"] == "ImageCompositeMasked" and sent[-1]["sampler"]["inputs"]["denoise"] == 0.85
+        # Reuse settings of the inpainted picture brings the picture + mask back
+        g = tab.gal.item(0).data(Qt.UserRole)
+        tab.clear_source()
+        tab.mode.setCurrentIndex(0)
+        tab.reuse(g)
+        assert tab.mode.currentData() == "inpaint" and tab.st["mask_image"] == path
+        tab.mode.setCurrentIndex(0)
+        tab.clear_source()
+        assert tab.mode.currentData() == "txt2img" and not tab.src_box.isVisibleTo(tab)
+        return "ok"
+
     @check("the tab: a missing Anima text encoder is named with its folder + link; nothing downloads by itself")
     def _():
         tab = TAB
@@ -926,7 +1303,8 @@ time.sleep(60)
         from swale.core import manual
         html = manual.page_html("linux", addon_dirs=manual.addon_note_dirs(official_addons()))
         for anchor in ("ai-images", "ai-images-engine", "ai-images-install", "ai-images-models", "ai-images-anima",
-                       "ai-images-settings", "ai-images-troubleshooting", "ai-images-wrong-type"):
+                       "ai-images-settings", "ai-images-troubleshooting", "ai-images-wrong-type", "ai-images-more",
+                       "ai-images-hires", "ai-images-img2img", "ai-images-inpaint", "ai-images-viewer", "ai-images-reuse"):
             assert f'id="{anchor}"' in html, anchor
         assert "Start image engine (ComfyUI)" in html and "qwen_3_06b_base.safetensors" in html
         assert "~/.local/share/StabilityMatrix" in html and "ComfyUI Desktop" not in html.split("ai-images-install")[1][:300]
@@ -1002,6 +1380,26 @@ time.sleep(60)
                 except generate.GenerateError as e:  # expected: the weights are placeholders
                     out[-1] += " (then failed on the placeholder weights, as expected)"
                     assert str(e)
+            # hires (+ keep base, + an upscale model if this ComfyUI has one), image to image and inpainting,
+            # for every model type: the real ComfyUI must accept each graph (uploaded picture + mask)
+            img = c.upload_image(fake_comfy.png(64, 64), "swale_test_src.png")
+            msk = c.upload_image(fake_comfy.png(64, 64, (255, 255, 255)), "swale_test_mask.png")
+            ups = wf.file_list(info, "upscale_models")
+            inp = {"image": img, "mask": msk, "size": (64, 64)}
+            n_extra = 0
+            for t, s in cases.items():
+                for extra in ({"hires_on": True, "keep_base": True, "hires_upscaler": ups[0] if ups else ""},
+                              {"mode": "img2img", "batch": 2}, {"mode": "inpaint", "hires_on": True}):
+                    s2 = wf.normalize(dict(s, **extra))
+                    g = wf.build_graph(s2, 5, info, inputs=inp)
+                    assert wf.validate(g, info) == [], (t, extra, wf.validate(g, info))
+                    pid = c.queue_prompt(g)
+                    n_extra += 1
+                    try:
+                        generate._follow(c, pid, s2, lambda *_: None, threading.Event(), "", 0, 1)
+                    except generate.GenerateError:
+                        pass
+            out.append(f"{n_extra} hires / img2img / inpaint graphs accepted")
             # and a wrong file is refused by ComfyUI itself, explained in plain words
             bad = wf.build_graph(wf.normalize(S("checkpoint", model="nope.safetensors")), 5, info)
             try:
