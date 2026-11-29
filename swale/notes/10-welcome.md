@@ -27,7 +27,7 @@ Everything in this manual works offline - it's a set of files on your computer, 
 - **GIF** (Converter): watch the clip, **Set start** / **Set end**, pick frame rate, width and quality, and make a **GIF** or **animated WebP** - or turn a GIF / animated WebP into an **MP4** or **WebM**. See [GIF](#gif).
 - **Images** (Converter): PNG, JPG, WebP, AVIF, HEIC, BMP, TIFF, ICO and still GIF in any direction, single pictures or whole folders, with quality, resize and an optional **Strip metadata**. Windows **.ico** with the sizes you tick and a **Linux icon set**. See [Images](#images).
 - **Add-on packages** install in the background - the window keeps responding while Swale checks a package.
-- **AI Images** 0.6.0 uses the new cards; **TTS &amp; Ambience** 0.5.1 gets the scrolling fix.
+- **AI Images** 0.6.0 uses the new cards; **TTS &amp; Ambience** 0.6.0 uses them too.
 
 ## Layout {#layout}
 

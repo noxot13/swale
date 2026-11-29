@@ -23,7 +23,7 @@
 ### Add-ons
 - **Install add-on package…** checks and installs on a worker thread with a busy bar, so the window never stops responding (the TTS self-test can take a while).
 - **AI Images 0.6.0**: uses Swale's cards (drag, resize, remembered layout, Reset layout); still runs on Swale 0.5.1 with its own simpler cards.
-- **TTS & Ambience 0.5.1**: only the mouse-wheel fix.
+- **TTS & Ambience 0.6.0**: the same cards (labels above controls, drag, resize, remembered layout, Reset layout) and the mouse-wheel fix; otherwise unchanged. On Swale 0.5.x it keeps the earlier form layout.
 
 ### Packaging
 - New dependencies: **Pillow** + **pillow-heif** (HEIC) and **Qt Multimedia**. The AppImage and the Windows installer bundle them (Qt Multimedia with its FFmpeg plugin); the AUR package depends on `python-pillow`, `python-pillow-heif`, `qt6-multimedia` and `qt6-multimedia-ffmpeg` (all in the official repos). A pip install without pillow-heif still works, HEIC is then greyed out.
