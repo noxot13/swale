@@ -34,6 +34,8 @@ PBS_FILE="cpython-${PY_VER}+${PBS_TAG}-x86_64-unknown-linux-gnu-install_only_str
 PBS_URL="https://github.com/astral-sh/python-build-standalone/releases/download/${PBS_TAG}/cpython-${PY_VER}%2B${PBS_TAG}-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
 PBS_SHA=73ee0629c19e9f87077f318cd50d7e703137c274479ce8e8fd5723e75c86c9bc
 PYSIDE_VER=6.12.0
+PILLOW_VER=13.0.0
+PILLOW_HEIF_VER=1.9.0
 TOOL_URL=https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
 RUNTIME_URL=https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
 # appimagetool / runtime only publish "continuous" builds: pinned by checksum, so a
@@ -88,9 +90,10 @@ PY="$APPDIR/usr/python/bin/python3"
 PYV="$("$PY" -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')"
 SP="$APPDIR/usr/python/lib/python$PYV/site-packages"
 
-echo "Installing PySide6-Essentials $PYSIDE_VER + Swale $VERSION"
+echo "Installing PySide6-Essentials + Addons $PYSIDE_VER, Pillow $PILLOW_VER, pillow-heif $PILLOW_HEIF_VER + Swale $VERSION"
 export PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONNOUSERSITE=1
-"$PY" -I -m pip install -q --no-cache-dir --no-compile --only-binary :all: "PySide6-Essentials==$PYSIDE_VER"
+"$PY" -I -m pip install -q --no-cache-dir --no-compile --only-binary :all: "PySide6-Essentials==$PYSIDE_VER" \
+  "PySide6-Addons==$PYSIDE_VER" "Pillow==$PILLOW_VER" "pillow-heif==$PILLOW_HEIF_VER"
 SRC="$WORK/src"; mkdir -p "$SRC"
 tar -C "$REPO" --exclude=.git --exclude=.venv --exclude=__pycache__ --exclude='*.pyc' \
     --exclude=build --exclude=dist --exclude='*.egg-info' -cf - . | tar -C "$SRC" -xf -
@@ -104,7 +107,8 @@ import os, shutil, subprocess, sys
 from pathlib import Path
 sp, pyroot = Path(sys.argv[1]), Path(sys.argv[2])
 ps = sp / "PySide6"; qt = ps / "Qt"
-KEEP_MODS = {"QtCore", "QtGui", "QtWidgets", "QtSvg", "QtSvgWidgets", "QtDBus"}
+# QtMultimedia: the Converter's GIF preview (its FFmpeg plugin needs QtQuick / QtQml libs)
+KEEP_MODS = {"QtCore", "QtGui", "QtWidgets", "QtSvg", "QtSvgWidgets", "QtDBus", "QtMultimedia"}
 for f in ps.glob("Qt*.abi3.so"):
     if f.name.split(".")[0] not in KEEP_MODS:
         f.unlink()
@@ -132,6 +136,7 @@ KEEP_PLUGINS = {
                 "libqevdevtouchplugin.so", "libqlibinputplugin.so"},
     "wayland-decoration-client": None, "wayland-shell-integration": None,
     "wayland-graphics-integration-client": None,
+    "multimedia": {"libffmpegmediaplugin.so"},
 }
 for d in (qt / "plugins").iterdir():
     if d.name not in KEEP_PLUGINS:

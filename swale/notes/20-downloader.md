@@ -7,6 +7,11 @@ summary: Videos and audio from YouTube and 1,000+ sites
 
 Paste one or more links (or press **Paste**), pick **Audio** or **Video**, press **Download**.
 
+## Short links {#short-links}
+
+- Short links - **t.co** (X / Twitter), **youtu.be**, **bit.ly**, **tinyurl**, **vm.tiktok.com**, **Suno /s/** share links, **reddit /s/** and other link shorteners - are followed to the real page first, so the right site helper or yt-dlp handles them. The raw log shows *Short link … -> …*.
+- A t.co link to a Suno song, for example, ends up as a normal Suno download with title, artist and cover art.
+
 ## Downloading again &amp; file names {#download-again}
 
 - **A link you add by hand always downloads**, even if you downloaded it before. Swale never says "Already downloaded" for a single link.
@@ -25,7 +30,8 @@ Paste one or more links (or press **Paste**), pick **Audio** or **Video**, press
 
 - **Defaults**: video downloads use **Best available** quality in the **Original (as served)** container (whatever the site sends, no remux); audio downloads use **Original (no re-encode)**.
 - **Audio formats**: **Original (no re-encode)** keeps the site's own stream exactly as it is (usually Opus or AAC - the best quality, no conversion). **FLAC** / **ALAC** / **WAV** are lossless containers (they can't add quality the source didn't have, but nothing more is lost). **Opus** is the most efficient lossy format, **AAC (M4A)** plays everywhere including Apple devices, **Vorbis** is the classic OGG format, **MP3** is the safest choice for old players and cars.
-- **Video**: up to 2160p (4K), with an optional **frame-rate cap** (60 / 30 / 24 fps) to keep files small. Containers: **MP4** (plays everywhere; H.264 + AAC preferred), **MKV** (holds any codec, subtitles and chapters), **WebM** (VP9/AV1 + Opus, great for the web) or **Original (as served)**.
+- **Video**: up to 2160p (4K), with an optional **frame-rate cap** (60 / 30 / 24 fps) to keep files small. Containers: **MP4** (plays everywhere; H.264 + AAC preferred), **MKV** (holds any codec, subtitles and chapters), **WebM** (VP9/AV1 + Opus, great for the web), **MOV** (H.264 + AAC, for Apple apps and editors) or **Original (as served)**.
+- **The container you pick is what you get.** If the site only has streams that don't fit (say, H.264 for a WebM), Swale changes the file after the download - it copies what fits and converts only the rest - and the row shows *Changing to WebM…*. Pick **Original (as served)** to skip that.
 
 ## Tips {#downloader-tips}
 

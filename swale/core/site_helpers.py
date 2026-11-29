@@ -19,6 +19,7 @@ import re
 import subprocess
 import tempfile
 import urllib.parse
+import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -63,6 +64,98 @@ def final_url(url: str, timeout: float = 20) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA}, method="GET")
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.geturl()
+
+
+# ---- short links ----------------------------------------------------------------------
+# Link shorteners and share links that only redirect to the real page. They are opened first,
+# so the real address decides who downloads it (yt-dlp, the Suno helper, ...).
+SHORT_HOSTS = {
+    "t.co", "youtu.be", "bit.ly", "bitly.com", "tinyurl.com", "goo.gl", "ow.ly", "buff.ly", "is.gd", "v.gd",
+    "t.ly", "cutt.ly", "rb.gy", "shorturl.at", "tiny.cc", "x.gd", "rebrand.ly", "lnkd.in", "fb.me", "fb.watch",
+    "amzn.to", "spoti.fi", "pin.it", "redd.it", "dlvr.it", "trib.al", "apple.co", "g.co", "s.id", "shor.by",
+    "vm.tiktok.com", "vt.tiktok.com", "on.soundcloud.com", "snd.sc", "music.apple.co",
+    "share.google", "l.facebook.com", "lm.facebook.com", "l.instagram.com", "out.reddit.com", "href.li",
+    "tinyurl.ph", "shorte.st", "adf.ly", "soo.gd", "qr.ae", "mcaf.ee", "su.pr", "ift.tt",
+    "aka.ms", "nyti.ms", "wp.me", "flic.kr", "db.tt", "1drv.ms", "smarturl.it", "lnk.to", "ffm.to",
+}
+SHORT_PATH_HOSTS = {"suno.com": ("/s/",), "www.suno.com": ("/s/",), "www.tiktok.com": ("/t/",),
+                    "tiktok.com": ("/t/",), "www.reddit.com": ("/r/", "/s/")}
+_META_REFRESH = re.compile(r"""<meta[^>]+http-equiv=["']?refresh["']?[^>]+content=["'][^"']*?url=([^"'>\s]+)""", re.I)
+
+
+def _host_path(url: str) -> tuple[str, str]:
+    from urllib.parse import urlsplit
+    u = urlsplit(url)
+    return (u.hostname or "").lower(), u.path or "/"
+
+
+def is_short_link(url: str) -> bool:
+    """A link that only redirects somewhere else (t.co, youtu.be, bit.ly, vm.tiktok.com, suno.com/s/...)."""
+    if not re.match(r"^https?://", url, re.I):
+        return False
+    host, path = _host_path(url)
+    h = host[4:] if host.startswith("www.") else host
+    if h in SHORT_HOSTS or host in SHORT_HOSTS:
+        return path not in ("", "/")
+    if host == "www.reddit.com" and "/s/" in path:          # reddit share links: /r/<sub>/s/<id>
+        return True
+    for prefix in SHORT_PATH_HOSTS.get(host, ()):
+        if path.startswith(prefix) and prefix != "/r/":
+            return True
+    # generic: a very short domain with one short path part (e.g. "xy.zz/AbC123")
+    parts = h.split(".")
+    segs = [x for x in path.split("/") if x]
+    return (len(parts) == 2 and len(parts[0]) <= 3 and len(parts[1]) <= 3 and len(segs) == 1
+            and 3 <= len(segs[0]) <= 16 and "?" not in url)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **kw):  # noqa: D401 - we follow the hops ourselves
+        return None
+
+
+def resolve_short_link(url: str, timeout: float = 12, hops: int = 8, opener=None) -> str:
+    """Follow a short link's redirects to the real page. Returns `url` unchanged when it isn't a
+    short link or can't be opened (the downloader then tries the link as it is)."""
+    if not is_short_link(url):
+        return url
+    op = opener or urllib.request.build_opener(_NoRedirect)
+    cur = url
+    for _ in range(hops):
+        loc = ""
+        for method in ("HEAD", "GET"):
+            req = urllib.request.Request(cur, method=method, headers={"User-Agent": "Mozilla/5.0 Swale/" + __version__,
+                                                                      "Accept": "text/html,*/*"})
+            try:
+                with op.open(req, timeout=timeout) as r:
+                    if method == "GET":
+                        body = r.read(65536).decode("utf-8", "replace")
+                        m = _META_REFRESH.search(body)
+                        if m:
+                            loc = m.group(1)
+                    if not loc and method == "GET":
+                        return cur if cur != url else (r.geturl() or url)
+            except urllib.error.HTTPError as e:
+                if e.code in (301, 302, 303, 307, 308) and e.headers.get("Location"):
+                    loc = e.headers["Location"]
+                elif method == "HEAD":
+                    continue                       # some shorteners don't answer HEAD
+                else:
+                    return cur
+            except (OSError, ValueError):
+                return cur
+            if loc:
+                break
+        if not loc:
+            return cur
+        from urllib.parse import urljoin
+        nxt = urljoin(cur, loc.replace("&amp;", "&"))
+        if not re.match(r"^https?://", nxt, re.I) or nxt == cur:
+            return cur
+        cur = nxt
+        if not is_short_link(cur):
+            return cur
+    return cur
 
 
 # ---- Suno ---------------------------------------------------------------------------

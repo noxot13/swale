@@ -2,14 +2,15 @@
 # Source is the GitHub Release asset. packaging/aur/make-aur-bundle.sh writes a
 # matching tarball and fills in the exact sha256sums (and .SRCINFO) for AUR submit.
 pkgname=swale
-pkgver=0.5.1
+pkgver=0.6.0
 pkgrel=1
-pkgdesc="Calm media toolkit: yt-dlp downloader, system-audio recorder, converter, optional offline TTS"
+pkgdesc="Calm media toolkit: yt-dlp downloader, system-audio recorder, video/GIF/picture converter, optional offline TTS"
 url="https://github.com/noxot13/swale"
 arch=('any')
 license=('MIT')
-depends=('python' 'pyside6' 'ffmpeg' 'yt-dlp' 'deno' 'playerctl')
+depends=('python' 'pyside6' 'qt6-multimedia' 'qt6-multimedia-ffmpeg' 'python-pillow' 'ffmpeg' 'yt-dlp' 'deno' 'playerctl')
 optdepends=('python-pip: install optional add-ons such as TTS & Ambience'
+            'python-pillow-heif: HEIC pictures in the Converter (AUR)'
             'libpulse: parec capture'
             'pipewire-pulse: PipeWire capture'
             'libva-utils: check AMD/Intel GPU video encoding')

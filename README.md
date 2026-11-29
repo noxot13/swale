@@ -1,39 +1,42 @@
 # Swale
 
-A calm, dark media toolkit for Linux and Windows. Download audio and video, record what's playing, convert and resize files, and optionally make layered text-to-speech tracks.
+A calm, dark media toolkit for Linux and Windows. Download audio and video, record what's playing, convert and resize files, make GIFs, convert pictures and icons, and optionally make layered text-to-speech tracks or AI pictures.
 
-**Version 0.5.1** · [GitHub](https://github.com/noxot13/swale) · License: [MIT](LICENSE)
+**Version 0.6.0** · [GitHub](https://github.com/noxot13/swale) · License: [MIT](LICENSE)
 
 ## Features
 
-- **Downloader** – YouTube and 1,000+ sites via yt-dlp. Audio as Original (no re-encode), MP3 320–128 kbps, FLAC, ALAC, WAV, Opus, AAC/M4A or Vorbis (48 kHz stereo when re-encoding; tags always, cover art in every format but WAV), or video (Best available, 2160p–360p; Original (as served), MP4, MKV or WebM container; optional 60/30/24 fps cap). New downloads default to Original audio and Best available + Original video. Site helpers: native Suno support (title, artist, cover) and a generic page-media fallback for sites yt-dlp doesn't know. Cookies from a private **Firefox (Swale profile)** you sign in to once, or from your regular browser (Firefox, Chrome, Edge and others). A link you add by hand always downloads – even again – and never overwrites anything (a second copy becomes `Title (720p).mp4` or `Title (2).mp4`); finished rows have a **Download again** button (plus a right-click menu), and **Clear all** stops and empties the queue without touching finished files. Playlists expand into a persistent, resumable queue (`queue.json`, `.part` resume; a download history by video ID that only playlists use to skip what they already have – Settings → Forget download history clears it) with smart pacing (2–4 s, 5–8 s for 25+ items, automatic back-off after rate limits). Subtitles with auto-caption fallback. Friendly error messages + raw log, one-click **Update yt-dlp**.
+- **Downloader** – YouTube and 1,000+ sites via yt-dlp. Audio as Original (no re-encode), MP3 320–128 kbps, FLAC, ALAC, WAV, Opus, AAC/M4A or Vorbis (48 kHz stereo when re-encoding; tags always, cover art in every format but WAV), or video (Best available, 2160p–360p; Original (as served), MP4, MKV, WebM or MOV container - the container you pick is what you get, fixed up after the download when the site's streams don't fit; optional 60/30/24 fps cap). New downloads default to Original audio and Best available + Original video. Short links (t.co, youtu.be, bit.ly, vm.tiktok.com, Suno /s/ and other shorteners) are followed first. Site helpers: native Suno support (title, artist, cover) and a generic page-media fallback for sites yt-dlp doesn't know. Cookies from a private **Firefox (Swale profile)** you sign in to once, or from your regular browser (Firefox, Chrome, Edge and others). A link you add by hand always downloads – even again – and never overwrites anything (a second copy becomes `Title (720p).mp4` or `Title (2).mp4`); finished rows have a **Download again** button (plus a right-click menu), and **Clear all** stops and empties the queue without touching finished files. Playlists expand into a persistent, resumable queue (`queue.json`, `.part` resume; a download history by video ID that only playlists use to skip what they already have – Settings → Forget download history clears it) with smart pacing (2–4 s, 5–8 s for 25+ items, automatic back-off after rate limits). Subtitles with auto-caption fallback. Friendly error messages + raw log, one-click **Update yt-dlp**.
 - **Recorder** – records system audio (PipeWire or PulseAudio on Linux; WASAPI loopback on Windows). Splits on song-title change (MPRIS via playerctl, gdbus fallback; Windows Media Session on Windows), on silence, or not at all. Embeds artist / title / album + cover art (fetched and cached the moment the player announces it). MP3, FLAC, ALAC, WAV, Opus, AAC, Vorbis.
-- **Converter** – any audio format, shrink video (High, Balanced, Small, and two Phone presets: 1080p or 720p at 30 fps, sized by short side, 320 kbps audio; Advanced: CRF/CQ, resolution, fps cap, H.264/HEVC/AV1, encoder speed, audio codec + bitrate or keep the original audio; NVIDIA NVENC, AMD/Intel VA-API, AMF, Quick Sync, or the CPU), upscale with Lanczos (720p–4K), or change container MKV ↔ MP4 without re-encoding. Cover art is preserved (or made from a video frame for video → audio) in MP3, M4A, FLAC and Opus/OGG, and kept through shrink / remux. Every conversion keeps its own row.
+- **Converter** – any audio format, shrink video (High, Balanced, Small, and two Phone presets: 1080p or 720p at 30 fps, sized by short side, 320 kbps audio; Advanced: CRF/CQ, resolution, fps cap, H.264/HEVC/AV1, encoder speed, audio codec + bitrate or keep the original audio; NVIDIA NVENC, AMD/Intel VA-API, AMF, Quick Sync, or the CPU), upscale with Lanczos (720p–4K) with the same quality options, convert video at the same size - all three save as MP4, MKV, WebM (VP9 + Opus) or MOV - or change container between MP4, MKV, MOV and WebM without re-encoding (files whose streams don't fit are explained, with a one-click full convert). Cover art is preserved (or made from a video frame for video → audio) in MP3, M4A, FLAC and Opus/OGG, and kept through shrink / remux. Every conversion keeps its own row.
+  - **GIF** – play a video (Qt Multimedia), **Set start / Set end** on the timeline, pick frame rate, width and quality, and make a GIF (palettegen + paletteuse) or an animated WebP, with a preview of the result; GIF / animated WebP → MP4 or WebM.
+  - **Images** – PNG, JPG, WebP, AVIF, HEIC, BMP, TIFF, ICO and still GIF in any direction, single files or whole folders; quality, lossless, resize, background for formats without transparency, and an optional (off by default) **Strip metadata**. Windows .ico with the sizes you tick (16–256, made square by padding or cropping, small sizes sharpened) and a **Linux icon set** (one PNG per hicolor size).
 - **TTS & Ambience (optional add-on)** – not required to use Swale. The add-on code ships with Swale: open the **Add-ons** tab and click **Install** to download the Kokoro voice model and the Python packages it needs. Offline Kokoro voices with 1–4 voice blending, presets, pronunciations with single-click editing, built-in ambience (pink/brown noise, soft rain, warm drone, binaural beats, isochronic tones) or your own audio, and **Export Cleaned .txt** to save a script with your pronunciation rules applied for use in any TTS app. One **Start / Stop TTS engine (Kokoro)** button loads or frees the voice model and shows how much memory it uses; closing Swale always stops it. After every add-on update Swale speaks a short test clip and rolls back automatically if it fails. Existing Kokoro model files on the computer are reused instead of downloaded. Official add-ons update from **Settings → Components & updates**, or offline with **Install add-on package…** and a zip from [Releases](https://github.com/noxot13/swale/releases). Custom add-ons: drop a Python module into the add-ons folder (`~/.config/swale/addons/` on Linux, `%APPDATA%\swale\addons` on Windows).
 - **Settings** – desktop shortcut (create / remove, plus a first-run prompt on Linux; on Windows the installer makes it), **Forget download history**, **Check for updates** (works for the AUR, AppImage and Windows installs), **Update yt-dlp**, and **Components & updates** (Swale, yt-dlp, deno, ffmpeg, add-ons, Kokoro runtime/model: Check all with per-item and total sizes, backup → install → self-check → automatic rollback, manual Roll back). AppImage launcher entry + bundled playerctl toggle, and the Kokoro model folder (auto-detect, Browse…, delete Swale's local duplicate copy).
+- **Layout** – every tab is made of cards: drag a card's ⠿ handle to move it, drag its bottom edge to resize it, drag the gap between columns; Swale remembers it per tab, and **Reset layout** (or Settings → Reset all tab layouts) puts it back. The mouse wheel always scrolls the page; dropdowns, number boxes and sliders only take the wheel after you click into them.
 - **Notes** – a searchable offline manual that opens in your browser (sticky sidebar, live search, collapsible sections, links to every section), written as one Markdown file per topic (`swale/notes/`). Installed add-ons add their own pages.
 
 Default folders: `<Music>/Swale`, `<Music>/Swale/Recordings`, `<Music>/Swale/Converted`, `<Music>/Swale/TTS`, `<Videos>/Swale` (taken from your OS user folders on first run).
 
 ## Install
 
-Downloads and checksums (`SHA256SUMS`) are on the [v0.5.1 release](https://github.com/noxot13/swale/releases/tag/v0.5.1).
+Downloads and checksums (`SHA256SUMS`) are on the [v0.6.0 release](https://github.com/noxot13/swale/releases/tag/v0.6.0).
 
 ### Windows 10 / 11 (x86_64)
 
 Download the installer from [Releases](https://github.com/noxot13/swale/releases). (Since 0.5.0 there is no portable zip.)
 
-- **Installer** (`Swale-0.5.1-windows-x86_64-setup.exe`) — run it, then choose "Install for me only" (no admin, `%LOCALAPPDATA%\Programs\Swale`) or "Install for all users" (`C:\Program Files\Swale`). Settings always stay per user (`%APPDATA%\swale`, `%LOCALAPPDATA%\swale`). The installer's "Desktop shortcut" box is the only shortcut offer (updates keep your choice). `Swale-debug.bat` in Swale's folder opens Swale with a console for troubleshooting.
+- **Installer** (`Swale-0.6.0-windows-x86_64-setup.exe`) — run it, then choose "Install for me only" (no admin, `%LOCALAPPDATA%\Programs\Swale`) or "Install for all users" (`C:\Program Files\Swale`). Settings always stay per user (`%APPDATA%\swale`, `%LOCALAPPDATA%\swale`). The installer's "Desktop shortcut" box is the only shortcut offer (updates keep your choice). `Swale-debug.bat` in Swale's folder opens Swale with a console for troubleshooting.
 
 Windows SmartScreen may warn the first time ("Windows protected your PC") because this build isn't code-signed: click **More info**, then **Run anyway**. Recording uses WASAPI loopback; track names come from the Windows Media Session.
 
 ### AppImage (any recent x86_64 Linux)
 
-Ubuntu / Pop!_OS 22.04+, Debian 12+, Fedora, Arch, and other systems with glibc 2.35 or newer. Download `Swale-0.5.1-x86_64.AppImage` from [Releases](https://github.com/noxot13/swale/releases), mark it executable, and run it:
+Ubuntu / Pop!_OS 22.04+, Debian 12+, Fedora, Arch, and other systems with glibc 2.35 or newer. Download `Swale-0.6.0-x86_64.AppImage` from [Releases](https://github.com/noxot13/swale/releases), mark it executable, and run it:
 
 ```sh
-chmod +x Swale-0.5.1-x86_64.AppImage
-./Swale-0.5.1-x86_64.AppImage
+chmod +x Swale-0.6.0-x86_64.AppImage
+./Swale-0.6.0-x86_64.AppImage
 ```
 
 Needs FUSE (install `libfuse2` on Ubuntu/Debian, `fuse2` on Arch, or `fuse` on Fedora if it fails to start). The AppImage bundles a portable Python and a trimmed PySide6. ffmpeg, yt-dlp and deno can come from your system packages or from Settings → Components & updates (yt-dlp also from Settings → Update yt-dlp). On first run it registers a "Swale (AppImage)" launcher entry (kept in sync if the file moves) and carries its own playerctl. Optional add-ons such as TTS & Ambience install on demand with the AppImage's own pip into `~/.local/share/swale/addons/`.
@@ -47,13 +50,13 @@ yay -S swale
 # or: paru -S swale
 ```
 
-Until then, download `PKGBUILD` and `swale-0.5.1.tar.gz` from the [v0.5.1 release](https://github.com/noxot13/swale/releases/tag/v0.5.1) into the same folder, then:
+Until then, download `PKGBUILD` and `swale-0.6.0.tar.gz` from the [v0.6.0 release](https://github.com/noxot13/swale/releases/tag/v0.6.0) into the same folder, then:
 
 ```sh
 makepkg -si
 ```
 
-That builds Swale and installs it with Python, PySide6, ffmpeg, yt-dlp, deno and playerctl from the official repos.
+That builds Swale and installs it with Python, PySide6, Qt Multimedia, Pillow, ffmpeg, yt-dlp, deno and playerctl from the official repos (HEIC pictures need `python-pillow-heif`, optional).
 
 ### TTS & Ambience (optional add-on)
 
@@ -78,7 +81,7 @@ cd swale
 swale --check                     # list detected tools
 ```
 
-You can also extract `swale-0.5.1.tar.gz` from the release and run `./install.sh` from that folder.
+You can also extract `swale-0.6.0.tar.gz` from the release and run `./install.sh` from that folder.
 
 ## Updating
 

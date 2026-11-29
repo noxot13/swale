@@ -326,6 +326,11 @@ class TTSWidget(QWidget):
         self._build()
         self._wire()
         self._load_settings()
+        try:          # the wheel scrolls the page unless a dropdown / slider was clicked into
+            from swale.ui.wheel import install as _wheel_install
+        except ImportError:             # Swale 0.5.x
+            from ._wheel import install as _wheel_install
+        _wheel_install()
 
     # ---- UI -----------------------------------------------------------------
     def _build(self) -> None:

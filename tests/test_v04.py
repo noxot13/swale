@@ -339,7 +339,7 @@ def main() -> int:  # noqa: C901
         s = Settings(TMP / "dlui.json")
         d = DownloaderTab(s, QStatusBar())
         conts = [d.container.itemData(i) for i in range(d.container.count())]
-        assert set(conts) == {"mp4", "mkv", "webm", "original"}, conts
+        assert set(conts) == {"mp4", "mkv", "webm", "mov", "original"}, conts
         d.rb_video.setChecked(True)
         pump(app, 0.1)
         vq = [d.quality.itemData(i) for i in range(d.quality.count())]

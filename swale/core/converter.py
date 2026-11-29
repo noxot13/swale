@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
-from swale.core import coverart
+from swale.core import containers, coverart
 from swale.core.audio import DEFAULT_FORMAT, ffmpeg_audio_args, format_ext
 from swale.core.tools import (CPU_ENCODER, compiled_encoders, encoder_label, encoder_works, pick_encoder,
                               working_vaapi_device)
@@ -28,14 +28,25 @@ SHRINK_PRESETS = {
 }
 PRESET_FPS = {"phone_hd": 30, "phone_small": 30}      # phone presets also cap the frame rate
 UPSCALE_TARGETS = (720, 1080, 1440, 2160)
-VIDEO_CODECS = ("h264", "hevc", "av1")
+VIDEO_CODECS = ("h264", "hevc", "av1", "vp9")
+# quality presets for upscale / convert: (GPU CQ/QP, CPU CRF)
+VIDEO_QUALITY = {"high": (22, 18), "balanced": (26, 22), "small": (31, 27)}
+VIDEO_FORMATS = ("mp4", "mkv", "webm", "mov")
+FORMAT_CODECS = {"mp4": ("h264", "hevc", "av1", "vp9"), "mkv": ("h264", "hevc", "av1", "vp9"),
+                 "webm": ("vp9", "av1"), "mov": ("h264", "hevc")}
+FORMAT_AUDIO = {"mp4": ("aac", "mp3", "opus", "copy"), "mkv": ("aac", "opus", "mp3", "copy"),
+                "webm": ("opus", "copy"), "mov": ("aac", "mp3", "copy")}
 SPEEDS = ("fast", "medium", "slow")
 VIDEO_AUDIO = ("aac", "opus", "mp3", "copy")
 DEFAULT_VIDEO_KBPS = 320
 MP4_AUDIO_OK = {"aac", "mp3", "opus", "ac3", "eac3", "alac", "flac"}   # copyable into MP4 as-is
 MEDIA_EXT = {".mp3", ".m4a", ".aac", ".flac", ".wav", ".ogg", ".opus", ".wma", ".webm", ".mp4", ".mkv",
              ".mov", ".avi", ".flv", ".wmv", ".m4v", ".ts", ".mts", ".3gp", ".mpg", ".mpeg", ".aiff", ".alac"}
-REMUX_TARGETS = ("mp4", "mkv")
+REMUX_TARGETS = ("mp4", "mkv", "mov", "webm")
+
+
+class RemuxMisfit(RuntimeError):
+    """The streams don't fit the new container without re-encoding (the message says why)."""
 
 
 def probe_duration(path: str) -> float:
@@ -62,7 +73,7 @@ def unique_path(p: Path) -> Path:
 @dataclass
 class Job:
     src: str
-    mode: str = "audio"            # audio | shrink | remux   ("mp3" accepted as audio)
+    mode: str = "audio"            # audio | shrink | upscale | convert | remux   ("mp3" accepted as audio)
     quality: str = DEFAULT_FORMAT  # audio format key, or shrink preset
     out_dir: str = ""              # "" = next to the source file
     encoder: str = "auto"          # auto | gpu | cpu | concrete ffmpeg encoder name
@@ -78,6 +89,8 @@ class Job:
     acodec: str = "aac"            # aac | opus | mp3 | copy (= keep original audio)
     akbps: int = DEFAULT_VIDEO_KBPS
     upscale_to: int = 1080         # mode "upscale": short side to reach (Lanczos)
+    vformat: str = "mp4"           # shrink / upscale / convert output: mp4 | mkv | webm | mov
+    vquality: str = "balanced"     # upscale / convert quality preset: high | balanced | small
 
 
 def scale_filter(short: int | None, mode: str = "cap") -> str:
@@ -93,12 +106,28 @@ def codec_encoder(enc: str, codec: str) -> str:
     """Map an H.264 encoder name to the same hardware family for HEVC / AV1."""
     if codec == "h264":
         return enc
+    if codec == "vp9":                       # VP9: the CPU encoder (hardware VP9 encoders are rare)
+        return CPU_CODECS["vp9"]
     if enc == CPU_ENCODER or not enc.startswith("h264_"):
         return CPU_CODECS[codec]
     return f"{codec}_{enc.split('_', 1)[1]}"
 
 
-CPU_CODECS = {"h264": CPU_ENCODER, "hevc": "libx265", "av1": "libsvtav1"}
+CPU_CODECS = {"h264": CPU_ENCODER, "hevc": "libx265", "av1": "libsvtav1", "vp9": "libvpx-vp9"}
+_VPX_SPEED = {"fast": "5", "medium": "3", "slow": "1"}
+
+
+def format_codec(fmt: str, vcodec: str) -> str:
+    """The video codec actually used for an output format (WebM: VP9 / AV1, MOV: H.264 / H.265)."""
+    ok = FORMAT_CODECS.get(fmt, FORMAT_CODECS["mp4"])
+    if vcodec in ok:
+        return vcodec
+    return ok[0]
+
+
+def format_audio(fmt: str, acodec: str) -> str:
+    ok = FORMAT_AUDIO.get(fmt, FORMAT_AUDIO["mp4"])
+    return acodec if acodec in ok else ok[0]
 _NV_SPEED = {"fast": "p3", "medium": "p5", "slow": "p7"}
 _QSV_SPEED = {"fast": "faster", "medium": "medium", "slow": "slower"}
 _AMF_SPEED = {"fast": "speed", "medium": "balanced", "slow": "quality"}
@@ -130,6 +159,9 @@ def _video_encoder_args(enc: str, q: int, crf: int, maxh: int | None, *, speed: 
         v = ["-c:v", "libx265", "-preset", sp, "-crf", str(crf), "-tag:v", "hvc1"]
     elif enc == "libsvtav1":
         v = ["-c:v", "libsvtav1", "-preset", _SVT_SPEED[sp], "-crf", str(min(63, crf + 8))]
+    elif enc == "libvpx-vp9":
+        v = ["-c:v", "libvpx-vp9", "-crf", str(min(63, crf + 9)), "-b:v", "0", "-row-mt", "1",
+             "-deadline", "good", "-cpu-used", _VPX_SPEED[sp]]
     else:
         v = ["-c:v", CPU_ENCODER, "-preset", sp, "-crf", str(crf)]
     if enc.startswith("hevc_") and not enc.endswith("_vaapi"):
@@ -152,12 +184,13 @@ def source_fps(info: dict) -> float:
 def video_audio_args(job: "Job", fallback: bool = False) -> list[str]:
     """Audio for shrink/upscale: AAC 320k by default; 'copy' keeps the original stream
     (with `fallback` the copy is replaced by AAC 320k)."""
-    ac = job.acodec if job.acodec in VIDEO_AUDIO else "aac"
+    fmt = job.vformat if job.vformat in VIDEO_FORMATS else "mp4"
+    ac = format_audio(fmt, job.acodec if job.acodec in VIDEO_AUDIO else "aac")
     kb = int(job.akbps or DEFAULT_VIDEO_KBPS)
     if ac == "copy" and not fallback:
         return ["-c:a", "copy"]
     if ac == "copy":
-        ac, kb = "aac", DEFAULT_VIDEO_KBPS
+        ac, kb = ("opus" if fmt == "webm" else "aac"), DEFAULT_VIDEO_KBPS
     codec = {"aac": "aac", "opus": "libopus", "mp3": "libmp3lame"}[ac]
     if ac == "opus":
         kb = min(kb, 510)
@@ -219,6 +252,8 @@ def build_job_command_ex(job: Job, encoder: str | None = None, *, remux_subs: bo
                        *ffmpeg_audio_args(fmt, job.rate or None, job.channels or None), str(out)], out, note
     if mode == "remux":
         target = job.remux_to if job.remux_to in REMUX_TARGETS else "mp4"
+        if info and not containers.fits(info, target):
+            raise RemuxMisfit(containers.explain(info, target))
         out = out_dir / f"{src.stem}.{target}"
         if out.resolve() == src.resolve() or out.exists():
             out = unique_path(out_dir / f"{src.stem} (remux).{target}")
@@ -230,15 +265,15 @@ def build_job_command_ex(job: Job, encoder: str | None = None, *, remux_subs: bo
         sub: list[str] = []
         if remux_subs:
             maps += ["-map", "0:s?"]
-            sub = ["-c:s", "mov_text"] if target == "mp4" else []
+            sub = {"mp4": ["-c:s", "mov_text"], "mov": ["-c:s", "mov_text"], "webm": ["-c:s", "webvtt"]}.get(target, [])
         if target == "mkv" and info:
             maps += ["-map", "0:t?"]          # fonts and other attachments
         extra_in, post = [], []
-        if use_covers and pics:
+        if use_covers and pics and target != "webm":          # WebM has no place for a cover picture
             img = coverart.extract_attached_pic(src, pics[0], workdir or "")
             if img:
                 note = "embedded"
-                if target == "mp4":
+                if target in ("mp4", "mov"):
                     k = len(main)
                     extra_in = ["-i", str(img)]
                     maps += ["-map", "1:v:0"]
@@ -248,7 +283,9 @@ def build_job_command_ex(job: Job, encoder: str | None = None, *, remux_subs: bo
                     mime = "image/png" if img.suffix == ".png" else "image/jpeg"
                     post = ["-attach", str(img), f"-metadata:s:t:{t}", f"mimetype={mime}",
                             f"-metadata:s:t:{t}", f"filename=cover{img.suffix}"]
-        extra = ["-movflags", "+faststart"] if target == "mp4" else []
+        extra = ["-movflags", "+faststart"] if target in ("mp4", "mov") else []
+        if target == "mp4" and any(st.get("codec_name") == "hevc" for st in main):
+            extra += ["-tag:v:0", "hvc1"]
         return head + ["-i", str(src), *extra_in, *maps, "-c", "copy", *sub, *post, "-map_metadata", "0",
                        *extra, str(out)], out, note
     # shrink / upscale
@@ -260,33 +297,50 @@ def build_job_command_ex(job: Job, encoder: str | None = None, *, remux_subs: bo
     elif job.short_side:
         maxh = int(job.short_side)
     up = int(job.upscale_to or 1080) if mode == "upscale" else None
+    if mode in ("upscale", "convert"):
+        q, crf = (job.crf, job.crf) if job.crf else VIDEO_QUALITY.get(job.vquality, VIDEO_QUALITY["balanced"])
     if up:
         maxh = None
-        q, crf = (job.crf, job.crf) if job.crf else (22, 18)    # upscaling: keep detail
+    elif mode == "convert" and not job.short_side:
+        maxh = None                                              # convert: keep the size unless asked
     cap = int(job.fps or PRESET_FPS.get(job.quality, 0) if mode == "shrink" else job.fps or 0)
     filters = []
     if cap and (not info or source_fps(info) > cap + 0.01):
         filters.append(f"fps={cap}")
-    enc = encoder or codec_encoder(resolve_encoder(job.encoder), job.vcodec if job.vcodec in VIDEO_CODECS else "h264")
+    fmt = job.vformat if job.vformat in VIDEO_FORMATS else "mp4"
+    codec = format_codec(fmt, job.vcodec if job.vcodec in VIDEO_CODECS else "h264")
+    enc = encoder or codec_encoder(resolve_encoder(job.encoder), codec)
     pre, vargs = _video_encoder_args(enc, q, crf, maxh, speed=job.speed, filters=filters, upscale=up)
-    tag = f" ({up}p)" if up else " (small)"
-    out = unique_path(out_dir / f"{src.stem}{tag}.mp4")
+    tag = f" ({up}p)" if up else (" (converted)" if mode == "convert" else " (small)")
+    out = unique_path(out_dir / f"{src.stem}{tag}.{fmt}")
     src_ac = next((st.get("codec_name") for st in (info or {}).get("streams", [])
                    if st.get("codec_type") == "audio"), None)
-    copy_ok = src_ac is None or src_ac in MP4_AUDIO_OK
+    copy_ok = src_ac is None or (src_ac in MP4_AUDIO_OK if fmt == "mp4" else
+                                 fmt == "mkv" or src_ac in containers.AUDIO_OK.get(fmt, set()))
     aargs = video_audio_args(job, fallback=audio_fallback or not copy_ok)
     vmap = ["-map", f"0:{main[0]['index']}"] if (info and main) else ["-map", "0:v:0?"]
     extra_in, cover_map, post = [], [], []
-    if use_covers and pics:
+    if use_covers and pics and fmt in ("mp4", "mov", "mkv"):
         img = coverart.extract_attached_pic(src, pics[0], workdir or "")
         if img:
             note = "embedded"
-            extra_in = ["-i", str(img)]
-            cover_map = ["-map", "1:v:0"]
-            vargs = _stream_specific(vargs)
-            post = ["-c:v:1", "copy", "-disposition:v:1", "attached_pic"]
+            if fmt == "mkv":
+                mime = "image/png" if img.suffix == ".png" else "image/jpeg"
+                post = ["-attach", str(img), "-metadata:s:t:0", f"mimetype={mime}",
+                        "-metadata:s:t:0", f"filename=cover{img.suffix}"]
+            else:
+                extra_in = ["-i", str(img)]
+                cover_map = ["-map", "1:v:0"]
+                vargs = _stream_specific(vargs)
+                post = ["-c:v:1", "copy", "-disposition:v:1", "attached_pic"]
+    if enc == "libvpx-vp9" or fmt == "webm":
+        vargs = [a for a in vargs if a != "hvc1"]
+        while "-tag:v" in vargs:
+            i = vargs.index("-tag:v")
+            del vargs[i:i + 2]
+    tail = ["-movflags", "+faststart"] if fmt in ("mp4", "mov") else []
     return head + pre + ["-i", str(src), *extra_in, *vmap, "-map", "0:a?", *cover_map, *vargs, *post,
-                         *aargs, "-movflags", "+faststart", str(out)], out, note
+                         *aargs, *tail, str(out)], out, note
 
 
 def build_job_command(job: Job, encoder: str | None = None, *, remux_subs: bool = True,
@@ -311,6 +365,7 @@ class Converter(QObject):
         self._proc: subprocess.Popen | None = None
         self._thread: threading.Thread | None = None
         self.used_encoders: list[str] = []
+        self.misfits: list[int] = []
 
     @property
     def running(self) -> bool:
@@ -321,6 +376,7 @@ class Converter(QObject):
             return
         self._stop.clear()
         self.used_encoders = []
+        self.misfits: list[int] = []          # remux jobs whose streams don't fit the new container
         self._thread = threading.Thread(target=self._run, args=(jobs,), daemon=True)
         self._thread.start()
 
@@ -338,8 +394,9 @@ class Converter(QObject):
                 break
             self.job_started.emit(i, job.src)
             mode = "audio" if job.mode == "mp3" else job.mode
-            if mode in ("shrink", "upscale"):
-                codec = job.vcodec if job.vcodec in VIDEO_CODECS else "h264"
+            if mode in ("shrink", "upscale", "convert"):
+                codec = format_codec(job.vformat if job.vformat in VIDEO_FORMATS else "mp4",
+                                     job.vcodec if job.vcodec in VIDEO_CODECS else "h264")
                 cpu = CPU_CODECS[codec]
                 enc = codec_encoder(resolve_encoder(job.encoder), codec)
                 if enc != cpu and not encoder_works(enc):
@@ -357,11 +414,18 @@ class Converter(QObject):
                     enc = cpu
                     ok, msg = self._one(i, job, encoder=enc)
                 if not ok and job.acodec == "copy" and not self._stop.is_set():
-                    self.log.emit("The original audio doesn't fit in an MP4 - using AAC 320 kbps instead.")
+                    fmtl = containers.FORMAT_LABELS.get(job.vformat, "MP4")
+                    alt = "Opus" if job.vformat == "webm" else "AAC"
+                    self.log.emit(f"The original audio doesn't fit in a {fmtl} - using {alt} 320 kbps instead.")
                     ok, msg = self._one(i, job, encoder=enc, audio_fallback=True)
                 self.used_encoders.append(enc)
             elif mode == "remux":
-                ok, msg = self._one(i, job)
+                try:
+                    ok, msg = self._one(i, job)
+                except RemuxMisfit as e:
+                    self.misfits.append(i)
+                    self.job_failed.emit(i, str(e))
+                    continue
                 if not ok and not self._stop.is_set():
                     self.log.emit("Some streams (usually subtitles) don't fit the new container - "
                                   "retrying without them.")

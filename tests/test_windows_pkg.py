@@ -651,7 +651,7 @@ def main() -> int:  # noqa: C901
                 assert s in src, s
             return f"{len(rd('Swale.exe'))} bytes; imports {info['imports']}"
 
-        @check("trimmed PySide6: Core/Gui/Widgets/Svg/SvgWidgets + qwindows, styles, imageformats; no Quick/QML/WebEngine/3D")
+        @check("trimmed PySide6: Core/Gui/Widgets/Svg/SvgWidgets/Multimedia + qwindows, styles, imageformats, FFmpeg plugin; no WebEngine/3D")
         def _():
             ps = f"{top}/python/Lib/site-packages/PySide6/"
             have = {n[len(ps):] for n in names if n.startswith(ps)}
@@ -659,9 +659,14 @@ def main() -> int:  # noqa: C901
                          "QtCore.pyd", "QtGui.pyd", "QtWidgets.pyd", "QtSvg.pyd", "QtSvgWidgets.pyd",
                          "plugins/platforms/qwindows.dll", "plugins/styles/qmodernwindowsstyle.dll",
                          "plugins/imageformats/qsvg.dll", "plugins/imageformats/qjpeg.dll",
-                         "plugins/iconengines/qsvgicon.dll", "pyside6.abi3.dll"):
+                         "plugins/iconengines/qsvgicon.dll", "pyside6.abi3.dll",
+                         "QtMultimedia.pyd", "Qt6Multimedia.dll",
+                         "plugins/multimedia/ffmpegmediaplugin.dll"):
                 assert need in have, need
-            big = [h for h in have if re.search(r"Quick|Qml|WebEngine|3D|Designer|Multimedia|Pdf|opengl32sw|\.exe$", h)]
+            sp = f"{top}/python/Lib/site-packages/"
+            assert any(n.startswith(sp + "PIL/") for n in names) and any(n.startswith(sp + "pillow_heif/") for n in names)
+            # Qt Multimedia's FFmpeg plugin pulls in Qt6Quick / Qt6Qml DLLs; the big extras stay out
+            big = [h for h in have if re.search(r"WebEngine|3D|Designer|Pdf|Charts|opengl32sw|\.exe$", h)]
             assert not big, big
             qt = sorted(h for h in have if h.startswith("Qt6"))
             return f"Qt DLLs: {qt}"

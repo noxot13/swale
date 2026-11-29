@@ -6,7 +6,7 @@ summary: Optional extras, add-on updates, tests and roll-back
 # Add-ons {#addons}
 
 - The **Add-ons** tab installs optional extras: **TTS &amp; Ambience** and **AI Images**. Installing AI Images first asks which ComfyUI to use (one Swale found, another folder, or a separate copy it downloads). Removing one deletes its Python packages and Swale's own model copy - never model files Swale reused from elsewhere.
-- Add-ons update on their own, without a new Swale: **Settings → Components &amp; updates** shows when a new version is out, or use **Install add-on package…** with a *swale-addon-…zip* file.
+- Add-ons update on their own, without a new Swale: **Settings → Components &amp; updates** shows when a new version is out, or use **Install add-on package…** with a *swale-addon-…zip* file. Checking and installing a package runs in the background (a busy bar shows it), so the window keeps responding.
 - **Every add-on update is tested.** Swale backs up the version you have, installs the new one, and then makes it do real work (TTS &amp; Ambience speaks a short test clip). If that fails, Swale **puts the previous version back by itself** and tells you in a pop-up - you stay on the version that worked.
 - Swale keeps **one** backup per add-on. Once the new version has worked for a while (a few successful uses over about a week), the backup is deleted automatically to save space. Until then, **Roll back selected** returns to it.
 - Add-on dependencies (like Kokoro's onnxruntime) are installed at their newest compatible versions, not pinned - the test clip is what makes that safe.

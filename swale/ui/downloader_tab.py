@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QGuiApplication
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox,
-                               QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu, QMessageBox,
+                               QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
@@ -15,12 +15,13 @@ from swale.core.audio import fill_format_combo
 from swale.core.error_parser import ACT_COOKIES, ACT_RECORDER, ACT_RESUME, ACT_UPDATE, FriendlyError
 from swale.core.updater import resolve_ytdlp
 from swale.theme import STATUS_COLORS
-from swale.ui.widgets import Collapsible, FolderPicker, RawLog, card, h1, muted, open_folder, primary
+from swale.ui.cards import FlowLayout, Card, CardArea, Field, TabHeader
+from swale.ui.widgets import Collapsible, FolderPicker, RawLog, muted, open_folder, primary
 
 AUDIO_TOP = [("Original (no re-encode)", qm.ORIGINAL)]
 VIDEO_Q = [("Best available", "best"), ("2160p (4K)", "2160p"), ("1440p", "1440p"), ("1080p", "1080p"),
            ("720p", "720p"), ("480p", "480p"), ("360p", "360p")]
-CONTAINERS = [("MP4", "mp4"), ("MKV", "mkv"), ("WebM", "webm"), ("Original (as served)", "original")]
+CONTAINERS = [("MP4", "mp4"), ("MKV", "mkv"), ("WebM", "webm"), ("MOV", "mov"), ("Original (as served)", "original")]
 FPS_Q = [("Any frame rate", ""), ("Max 60 fps", "60"), ("Max 30 fps", "30"), ("Max 24 fps", "24")]
 BROWSERS = [("None", "none"), ("Firefox (Swale profile)", "firefox-swale"), ("Firefox", "firefox"),
             ("Chrome", "chrome"), ("Chromium", "chromium"), ("Edge", "edge"), ("Brave", "brave"),
@@ -59,105 +60,10 @@ class DownloaderTab(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 18, 22, 14)
         root.setSpacing(12)
-        root.addWidget(h1("Downloader"))
-        root.addWidget(muted("Paste one or more links (videos or whole playlists), one per line."))
+        self.header = TabHeader("Downloader", "Paste one or more links (videos or whole playlists), one per line.")
+        root.addWidget(self.header)
 
-        c, cl = card()
-        self.urls = QPlainTextEdit()
-        self.urls.setPlaceholderText("https://www.youtube.com/watch?v=…\nhttps://www.youtube.com/playlist?list=…")
-        self.urls.setFixedHeight(84)
-        cl.addWidget(self.urls)
-
-        row = QHBoxLayout()
-        self.rb_audio = QRadioButton("Audio")
-        self.rb_video = QRadioButton("Video")
-        grp = QButtonGroup(self)
-        grp.addButton(self.rb_audio)
-        grp.addButton(self.rb_video)
-        (self.rb_audio if self.s.get("dl_mode") == "audio" else self.rb_video).setChecked(True)
-        self.quality = QComboBox()
-        self.container = QComboBox()
-        for label, key in CONTAINERS:
-            self.container.addItem(label, key)
-        self.container.setCurrentIndex(max(0, self.container.findData(self.s.get("dl_container", "mp4"))))
-        self.fps = QComboBox()
-        for label, key in FPS_Q:
-            self.fps.addItem(label, key)
-        self.fps.setCurrentIndex(max(0, self.fps.findData(str(self.s.get("dl_fps", "") or ""))))
-        self.fps.setToolTip("Cap the frame rate (e.g. 30 fps for smaller files on phones).")
-        paste = QPushButton("Paste")
-        self.go = primary("Download")
-        row.addWidget(self.rb_audio)
-        row.addWidget(self.rb_video)
-        row.addSpacing(12)
-        row.addWidget(self.quality)
-        row.addWidget(self.container)
-        row.addWidget(self.fps)
-        row.addStretch(1)
-        row.addWidget(paste)
-        row.addWidget(self.go)
-        cl.addLayout(row)
-        paste.clicked.connect(self._paste)
-
-        # Advanced
-        adv = QWidget()
-        form = QFormLayout(adv)
-        form.setContentsMargins(4, 4, 4, 4)
-        form.setLabelAlignment(Qt.AlignRight)
-        self.cookies = QComboBox()
-        for label, key in BROWSERS:
-            self.cookies.addItem(label, key)
-        self.cookies.setCurrentIndex(max(0, self.cookies.findData(self.s.get("dl_cookies"))))
-        self.cookies.setToolTip("Use your browser's YouTube login. Helps with rate limits, age-restricted "
-                                "and members-only videos. 'Firefox (Swale profile)' uses a private Firefox "
-                                "profile only Swale reads - sign in once with the button.")
-        cookie_row = QHBoxLayout()
-        self.btn_ff_login = QPushButton("Sign in with Firefox (Swale profile)…")
-        self.btn_ff_login.setToolTip("Opens Firefox with Swale's own profile. Sign in to YouTube (or the site "
-                                     "you download from), close Firefox, then download as usual.")
-        self.btn_ff_forget = QPushButton("Forget sign-in")
-        self.btn_ff_forget.setToolTip("Deletes Swale's Firefox profile (its cookies and logins).")
-        self.ff_state = QLabel("")
-        self.ff_state.setObjectName("muted")
-        cookie_row.addWidget(self.cookies)
-        cookie_row.addWidget(self.btn_ff_login)
-        cookie_row.addWidget(self.btn_ff_forget)
-        cookie_row.addWidget(self.ff_state, 1)
-        self.subs = QCheckBox("Download subtitles (English, embedded in videos)")
-        self.subs.setChecked(bool(self.s.get("dl_subtitles")))
-        self.auto_subs = QCheckBox("Use auto-generated captions when a video has no subtitles")
-        self.auto_subs.setChecked(bool(self.s.get("dl_auto_subs", True)))
-        self.auto_subs.setEnabled(self.subs.isChecked())
-        delay_row = QHBoxLayout()
-        self.delay_mode = QComboBox()
-        self.delay_mode.addItem("Auto (smart)", "auto")
-        self.delay_mode.addItem("Custom", "custom")
-        self.delay_mode.setCurrentIndex(max(0, self.delay_mode.findData(self.s.get("dl_delay_mode", "auto"))))
-        self.delay = QDoubleSpinBox()
-        self.delay.setRange(0, 120)
-        self.delay.setDecimals(1)
-        self.delay.setSuffix(" s between items")
-        self.delay.setValue(float(self.s.get("dl_delay", 3)))
-        self.delay_hint = QLabel("2–4 s between videos; 5–8 s for playlists of 25+; slows down "
-                                 "automatically if YouTube complains")
-        self.delay_hint.setObjectName("muted")
-        self.delay_hint.setWordWrap(True)
-        delay_row.addWidget(self.delay_mode)
-        delay_row.addWidget(self.delay)
-        delay_row.addWidget(self.delay_hint, 1)
-        self.audio_dir = FolderPicker(self.s.get("dl_audio_dir"))
-        self.video_dir = FolderPicker(self.s.get("dl_video_dir"))
-        form.addRow("Browser cookies", cookie_row)
-        form.addRow("", self.subs)
-        form.addRow("", self.auto_subs)
-        form.addRow("Playlist pacing", delay_row)
-        form.addRow("Audio folder", self.audio_dir)
-        form.addRow("Video folder", self.video_dir)
-        self.adv = Collapsible("Advanced", adv, bool(self.s.get("dl_advanced_open")))
-        cl.addWidget(self.adv)
-        root.addWidget(c)
-
-        # Friendly error banner
+        # Friendly error banner (full width, above the cards)
         self.banner = QFrame()
         self.banner.setObjectName("banner")
         bl = QVBoxLayout(self.banner)
@@ -185,15 +91,125 @@ class DownloaderTab(QWidget):
         self.banner.hide()
         root.addWidget(self.banner)
 
-        # Queue
-        qc, ql = card()
-        top = QHBoxLayout()
-        lbl = QLabel("Queue")
-        lbl.setStyleSheet("font-weight:600;")
+        self.area = CardArea("downloader", self.s)
+        self.header.add_area(self.area)
+        root.addWidget(self.area, 1)
+
+        # ---- links card
+        c = Card("links", "Links")
+        self.links_card = c
+        self.urls = QPlainTextEdit()
+        self.urls.setPlaceholderText("https://www.youtube.com/watch?v=…\nhttps://www.youtube.com/playlist?list=…")
+        self.urls.setFixedHeight(84)
+        c.field("Links to download", self.urls, "Short links (t.co, youtu.be, bit.ly, vm.tiktok.com …) work too - "
+                "Swale opens them first to find the real page.", max_width=None)
+        self.rb_audio = QRadioButton("Audio")
+        self.rb_video = QRadioButton("Video")
+        grp = QButtonGroup(self)
+        grp.addButton(self.rb_audio)
+        grp.addButton(self.rb_video)
+        (self.rb_audio if self.s.get("dl_mode") == "audio" else self.rb_video).setChecked(True)
+        krow = QHBoxLayout()
+        krow.addWidget(self.rb_audio)
+        krow.addWidget(self.rb_video)
+        krow.addStretch(1)
+        c.field("Save as", krow)
+        self.quality = QComboBox()
+        self.container = QComboBox()
+        for label, key in CONTAINERS:
+            self.container.addItem(label, key)
+        self.container.setCurrentIndex(max(0, self.container.findData(self.s.get("dl_container", "mp4"))))
+        self.container.setToolTip("The file type you get. If the site only has another type, Swale changes it "
+                                  "for you (without re-encoding when the streams fit).")
+        self.fps = QComboBox()
+        for label, key in FPS_Q:
+            self.fps.addItem(label, key)
+        self.fps.setCurrentIndex(max(0, self.fps.findData(str(self.s.get("dl_fps", "") or ""))))
+        self.fps.setToolTip("Cap the frame rate (e.g. 30 fps for smaller files on phones).")
+        frow = QHBoxLayout()
+        frow.setSpacing(12)
+        self.quality_field = Field("Quality", self.quality, max_width=300)
+        self.container_field = Field("Format", self.container, max_width=240)
+        self.fps_field = Field("Frame rate", self.fps, max_width=200)
+        for f in (self.quality_field, self.container_field, self.fps_field):
+            frow.addWidget(f, 1)
+        c.add_layout(frow)
+        paste = QPushButton("Paste")
+        self.go = primary("Download")
+        grow = QHBoxLayout()
+        grow.addStretch(1)
+        grow.addWidget(paste)
+        grow.addWidget(self.go)
+        c.add_layout(grow)
+        paste.clicked.connect(self._paste)
+
+        # Advanced
+        adv = QWidget()
+        al = QVBoxLayout(adv)
+        al.setContentsMargins(0, 4, 0, 4)
+        al.setSpacing(4)
+        self.cookies = QComboBox()
+        for label, key in BROWSERS:
+            self.cookies.addItem(label, key)
+        self.cookies.setCurrentIndex(max(0, self.cookies.findData(self.s.get("dl_cookies"))))
+        self.cookies.setToolTip("Use your browser's YouTube login. Helps with rate limits, age-restricted "
+                                "and members-only videos. 'Firefox (Swale profile)' uses a private Firefox "
+                                "profile only Swale reads - sign in once with the button.")
+        cookie_row = QHBoxLayout()
+        self.btn_ff_login = QPushButton("Sign in with Firefox (Swale profile)…")
+        self.btn_ff_login.setToolTip("Opens Firefox with Swale's own profile. Sign in to YouTube (or the site "
+                                     "you download from), close Firefox, then download as usual.")
+        self.btn_ff_forget = QPushButton("Forget sign-in")
+        self.btn_ff_forget.setToolTip("Deletes Swale's Firefox profile (its cookies and logins).")
+        self.ff_state = QLabel("")
+        self.ff_state.setObjectName("muted")
+        self.cookies.setMaximumWidth(260)
+        cookie_row.addWidget(self.cookies, 1)
+        cookie_row.addWidget(self.btn_ff_login)
+        cookie_row.addWidget(self.btn_ff_forget)
+        cookie_row.addWidget(self.ff_state, 1)
+        al.addWidget(Field("Browser cookies", cookie_row, "Helps with rate limits, age-restricted and "
+                           "members-only videos.", max_width=None))
+        self.subs = QCheckBox("Download subtitles (English, embedded in videos)")
+        self.subs.setChecked(bool(self.s.get("dl_subtitles")))
+        self.auto_subs = QCheckBox("Use auto-generated captions when a video has no subtitles")
+        self.auto_subs.setChecked(bool(self.s.get("dl_auto_subs", True)))
+        self.auto_subs.setEnabled(self.subs.isChecked())
+        sub_box = QVBoxLayout()
+        sub_box.addWidget(self.subs)
+        sub_box.addWidget(self.auto_subs)
+        al.addWidget(Field("Subtitles", sub_box))
+        delay_row = QHBoxLayout()
+        self.delay_mode = QComboBox()
+        self.delay_mode.addItem("Auto (smart)", "auto")
+        self.delay_mode.addItem("Custom", "custom")
+        self.delay_mode.setCurrentIndex(max(0, self.delay_mode.findData(self.s.get("dl_delay_mode", "auto"))))
+        self.delay = QDoubleSpinBox()
+        self.delay.setRange(0, 120)
+        self.delay.setDecimals(1)
+        self.delay.setSuffix(" s between items")
+        self.delay.setValue(float(self.s.get("dl_delay", 3)))
+        self.delay_hint = QLabel("2–4 s between videos; 5–8 s for playlists of 25+; slows down "
+                                 "automatically if YouTube complains")
+        self.delay_hint.setObjectName("muted")
+        self.delay_hint.setWordWrap(True)
+        delay_row.addWidget(self.delay_mode)
+        delay_row.addWidget(self.delay)
+        delay_row.addWidget(self.delay_hint, 1)
+        al.addWidget(Field("Playlist pacing", delay_row, max_width=None))
+        self.audio_dir = FolderPicker(self.s.get("dl_audio_dir"))
+        self.video_dir = FolderPicker(self.s.get("dl_video_dir"))
+        al.addWidget(Field("Audio folder", self.audio_dir, max_width=None))
+        al.addWidget(Field("Video folder", self.video_dir, max_width=None))
+        self.adv = Collapsible("Advanced", adv, bool(self.s.get("dl_advanced_open")))
+        c.add(self.adv)
+        self.area.add_card(c, 0, 10)
+
+        # ---- queue card
+        qc = Card("queue", "Queue", grow=True)
+        self.queue_card = qc
         self.q_summary = muted("")
-        top.addWidget(lbl)
-        top.addWidget(self.q_summary, 1)
-        ql.addLayout(top)
+        qc.head_widget(self.q_summary)
         self.tree = QTreeWidget()
         self.tree.setColumnCount(5)
         self.tree.setHeaderLabels(["Title", "Status", "Progress", "Details", ""])
@@ -211,8 +227,8 @@ class DownloaderTab(QWidget):
         hdr.resizeSection(3, 190)
         hdr.resizeSection(4, 140)
         self.tree.setMinimumHeight(170)
-        ql.addWidget(self.tree, 1)
-        brow = QHBoxLayout()
+        qc.add(self.tree, 1)
+        brow = FlowLayout()
         self.btn_resume = QPushButton("Resume")
         self.btn_pause = QPushButton("Pause")
         self.btn_retry = QPushButton("Retry Failed")
@@ -228,8 +244,8 @@ class DownloaderTab(QWidget):
             brow.addWidget(b)
         brow.addStretch(1)
         brow.addWidget(self.btn_open)
-        ql.addLayout(brow)
-        root.addWidget(qc, 1)
+        qc.add_layout(brow)
+        self.area.add_card(qc, 1, 20)
 
         self.raw = RawLog()
         root.addWidget(self.raw)
@@ -291,8 +307,8 @@ class DownloaderTab(QWidget):
                 self.quality.addItem(label, key)
             self.quality.setCurrentIndex(max(0, self.quality.findData(want)))
             self.quality.blockSignals(False)
-        self.container.setVisible(not audio)
-        self.fps.setVisible(not audio)
+        self.container_field.setVisible(not audio)
+        self.fps_field.setVisible(not audio)
         self.audio_dir.setEnabled(True)
 
     def _out_dir(self) -> str:

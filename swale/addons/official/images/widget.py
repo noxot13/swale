@@ -16,10 +16,10 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QSpinBox, QVBoxLayout, QWidget)
 
 from swale.paths import config_dir, data_dir, user_folder
-from swale.ui.widgets import Collapsible, FolderPicker, RawLog, h1, muted, open_folder
+from swale.ui.widgets import Collapsible, FolderPicker, RawLog, muted, open_folder
 
 from . import config, generate, meta, models, workflows as wf
-from .cards import FIELD_MAX, Card, CardArea, Field, guard_wheel, help_label
+from .cards import FIELD_MAX, Card, CardArea, Field, TabHeader, guard_wheel, help_label
 from .engine import EngineError, ImageEngine
 
 SAMPLERS = ["euler", "euler_ancestral", "dpmpp_2m", "dpmpp_2m_sde", "dpmpp_sde", "dpmpp_3m_sde", "er_sde",
@@ -241,9 +241,9 @@ class ImagesWidget(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 18, 22, 14)
         root.setSpacing(12)
-        root.addWidget(h1("AI Images"))
-        root.addWidget(muted("Describe a picture, pick a model, press Generate. Everything runs on your own "
-                             "computer with ComfyUI."))
+        self.header = TabHeader("AI Images", "Describe a picture, pick a model, press Generate. Everything runs "
+                                "on your own computer with ComfyUI.")
+        root.addWidget(self.header)
 
         # ---- engine (full width)
         c = Card("engine")
@@ -290,7 +290,8 @@ class ImagesWidget(QWidget):
         self.banner.hide()
         root.addWidget(self.banner)
 
-        self.area = CardArea()
+        self.area = CardArea("images", self.s)
+        self.header.add_area(self.area)
         root.addWidget(self.area)
         self.cards_by_id: dict[str, Card] = {}
         for card, col, order in ((self._card_model(), 0, 10), (self._card_loras(), 0, 20),

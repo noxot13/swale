@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "swale"
-version = "0.5.1"
-description = "A calm media toolkit: download (yt-dlp), record system audio, convert/shrink media, optional offline TTS and AI images."
+version = "0.6.0"
+description = "A calm media toolkit: download (yt-dlp), record system audio, convert/shrink media, GIFs and pictures, optional offline TTS and AI images."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
-dependencies = ["PySide6-Essentials>=6.6"]
+dependencies = ["PySide6-Essentials>=6.6", "PySide6-Addons>=6.6", "Pillow>=10"]
 classifiers = ["Programming Language :: Python :: 3", "Environment :: X11 Applications :: Qt",
                "Operating System :: POSIX :: Linux", "Operating System :: Microsoft :: Windows",
                "Topic :: Multimedia :: Sound/Audio"]
@@ -22,6 +22,7 @@ Releases = "https://github.com/noxot13/swale/releases"
 
 [project.optional-dependencies]
 ytdlp = ["yt-dlp"]
+heic = ["pillow-heif"]
 
 [project.gui-scripts]
 swale = "swale.app:main"

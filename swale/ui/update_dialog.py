@@ -54,7 +54,7 @@ class UpdateDialog(QDialog):
         row = QHBoxLayout()
         self.btn_copy = QPushButton("Copy command")
         self.btn_term = primary("Run update in terminal")
-        self.btn_update = primary("Download & install")
+        self.btn_update = primary("Download && install")
         self.btn_full = QPushButton("Full download instead")
         self.btn_full.setToolTip("Download the whole new AppImage / installer instead of the small update")
         self.btn_page = QPushButton("Release notes")

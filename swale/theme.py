@@ -31,6 +31,19 @@ QListWidget#sidebar::item:hover:!selected {{ background: #20252a; }}
 QLabel#h1 {{ font-size: 17pt; font-weight: 600; }}
 QLabel#muted, QLabel[muted="true"] {{ color: {MUTED}; }}
 QFrame#card {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: 10px; }}
+QSplitter#cardSplitter::handle {{ background: transparent; margin: 18px 5px; border-radius: 2px; }}
+QSplitter#cardSplitter::handle:hover {{ background: {BORDER}; }}
+QSplitter#cardSplitter::handle:pressed {{ background: {ACCENT_DARK}; }}
+QWidget#cardColumn, QWidget#cardBody {{ background: transparent; }}
+QPushButton#segment {{ padding: 6px 16px; border-radius: 0; }}
+QPushButton#segment:checked {{ background: {ACCENT_DARK}; border-color: {ACCENT}; color: #0d1512; font-weight: 600; }}
+QPushButton#segmentFirst {{ padding: 6px 16px; border-top-right-radius: 0; border-bottom-right-radius: 0; }}
+QPushButton#segmentLast {{ padding: 6px 16px; border-top-left-radius: 0; border-bottom-left-radius: 0; }}
+QPushButton#segmentFirst:checked, QPushButton#segmentLast:checked {{ background: {ACCENT_DARK};
+    border-color: {ACCENT}; color: #0d1512; font-weight: 600; }}
+QSlider::groove:horizontal {{ background: {PANEL2}; height: 6px; border-radius: 3px; border: 1px solid {BORDER}; }}
+QSlider::sub-page:horizontal {{ background: {ACCENT_DARK}; border-radius: 3px; }}
+QSlider::handle:horizontal {{ background: {ACCENT}; width: 14px; margin: -5px 0; border-radius: 7px; }}
 QFrame#banner {{ background: #2a2418; border: 1px solid #5c4a24; border-radius: 10px; }}
 QFrame#banner QLabel {{ background: transparent; }}
 QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QSpinBox, QDoubleSpinBox, QListWidget, QTreeWidget {{

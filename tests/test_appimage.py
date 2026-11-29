@@ -26,7 +26,8 @@ V = re.search(r'__version__ = "([^"]+)"', (ROOT / "swale/__init__.py").read_text
 APPIMAGE = os.environ.get("SWALE_APPIMAGE", "")
 TMP = Path(tempfile.mkdtemp(prefix="swale-appimage-test-"))
 results: list[tuple[str, bool, str]] = []
-BIG_QT = ("Qt6Quick", "Qt6Qml", "Qt6WebEngine", "Qt63D", "Qt6Quick3D", "Qt6Designer", "Qt6Pdf", "Qt6Multimedia")
+# 0.6: Qt Multimedia (GIF preview) is in, with the QtQuick / QtQml libs its FFmpeg plugin needs
+BIG_QT = ("Qt6WebEngine", "Qt63D", "Qt6Quick3D", "Qt6Designer", "Qt6Pdf", "Qt6Charts", "Qt6DataVis", "Qt6Location")
 
 
 def check(name):
@@ -173,7 +174,7 @@ def main() -> int:
             assert (root / "usr/share/LICENSE.swale").exists()
             return "OK (desktop-file-validate clean)"
 
-        @check(f"bundle contents: Swale {V}, Python 3.14, PySide6 trimmed (no QtQuick/QML/WebEngine/3D/Designer), xcb+wayland+offscreen plugins, pip kept, no TTS baked in")
+        @check(f"bundle contents: Swale {V}, Python 3.14, PySide6 trimmed (QtMultimedia + FFmpeg plugin in; no WebEngine/3D/Designer), Pillow + pillow-heif, xcb+wayland+offscreen plugins, pip kept, no TTS baked in")
         def _():
             init = (sp / "swale/__init__.py").read_text()
             assert f'__version__ = "{V}"' in init
@@ -187,6 +188,10 @@ def main() -> int:
             assert plats == ["libqminimal.so", "libqoffscreen.so", "libqwayland.so", "libqxcb.so"], plats
             assert (qt / "plugins/imageformats/libqsvg.so").exists() and (qt / "plugins/iconengines/libqsvgicon.so").exists()
             assert (qt / "plugins/wayland-shell-integration").is_dir()
+            assert "libQt6Multimedia.so.6" in libs and (qt / "plugins/multimedia/libffmpegmediaplugin.so").exists()
+            assert (sp / "PySide6/QtMultimedia.abi3.so").exists()
+            assert (qt / "plugins/imageformats/libqgif.so").exists() and (qt / "plugins/imageformats/libqwebp.so").exists()
+            assert (sp / "PIL").is_dir() and (sp / "pillow_heif").is_dir()
             assert (sp / "pip").is_dir()
             for mod in ("onnxruntime", "kokoro_onnx", "numpy", "torch"):
                 assert not (sp / mod).exists(), mod

@@ -5,14 +5,14 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
 from swale.core.audio import CHANNEL_CHOICES, DEFAULT_FORMAT, RATES, fill_format_combo
 from swale.core.recorder import Recorder, RecorderConfig
 from swale.platform import get_platform
-from swale.ui.widgets import (Collapsible, FolderPicker, LevelMeter, card, h1, muted, open_folder,
-                              primary)
+from swale.ui.cards import Card, CardArea, Field, TabHeader, help_label
+from swale.ui.widgets import Collapsible, FolderPicker, LevelMeter, muted, open_folder, primary
 
 SPLIT_MODES = [
     ("Split when song title changes", "title"),
@@ -51,39 +51,37 @@ class RecorderTab(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 18, 22, 14)
         root.setSpacing(12)
-        root.addWidget(h1("Recorder"))
-        root.addWidget(muted("Records whatever your computer is playing - streaming music, a browser tab, "
-                             "any app - and saves each song as its own file."))
+        self.area = CardArea("recorder", self.s)
+        self.header = TabHeader("Recorder", "Records whatever your computer is playing - streaming music, a "
+                                "browser tab, any app - and saves each song as its own file.", [self.area])
+        root.addWidget(self.header)
+        root.addWidget(self.area, 1)
 
-        c, cl = card()
-        form = QFormLayout()
-        form.setLabelAlignment(Qt.AlignRight)
+        c = Card("setup", "Setup")
+        self.setup_card = c
         src_row = QHBoxLayout()
         self.source = QComboBox()
-        self.source.setMinimumWidth(320)
+        self.source.setMinimumWidth(260)
         self.btn_refresh = QPushButton("Refresh")
         src_row.addWidget(self.source, 1)
         src_row.addWidget(self.btn_refresh)
-        form.addRow("Record from", src_row)
+        c.field("Record from", src_row)
         self.fmt = QComboBox()
         fill_format_combo(self.fmt, self.s.get("rec_format", DEFAULT_FORMAT))
-        form.addRow("Save as", self.fmt)
+        c.field("Save as", self.fmt, max_width=360)
         self.split_mode = QComboBox()
         for label, key in SPLIT_MODES:
             self.split_mode.addItem(label, key)
         self.split_mode.setCurrentIndex(max(0, self.split_mode.findData(self.s.get("rec_split_mode", "title"))))
-        form.addRow("Tracks", self.split_mode)
+        self.split_hint = help_label("")
+        c.field("Tracks", self.split_mode, self.split_hint, max_width=360)
         self.out = FolderPicker(self.s.get("rec_dir"))
-        form.addRow("Folder", self.out)
-        cl.addLayout(form)
-        self.split_hint = muted("")
-        cl.addWidget(self.split_hint)
+        c.field("Folder", self.out, max_width=None)
 
         # silence controls (only for "Split on silence")
         self.silence_box = QWidget()
-        sf = QFormLayout(self.silence_box)
+        sf = QVBoxLayout(self.silence_box)
         sf.setContentsMargins(0, 0, 0, 0)
-        sf.setLabelAlignment(Qt.AlignRight)
         self.sil_db = QSpinBox()
         self.sil_db.setRange(-90, -10)
         self.sil_db.setSuffix(" dB")
@@ -97,14 +95,17 @@ class RecorderTab(QWidget):
         self.min_len.setRange(1, 120)
         self.min_len.setSuffix(" s")
         self.min_len.setValue(int(self.s.get("rec_min_track_sec")))
-        sf.addRow("Silence below", self.sil_db)
-        sf.addRow("…lasting at least", self.sil_sec)
-        sf.addRow("Ignore clips shorter than", self.min_len)
-        cl.addWidget(self.silence_box)
+        srow = QHBoxLayout()
+        for label, w in (("Silence below", self.sil_db), ("…lasting at least", self.sil_sec),
+                         ("Ignore clips shorter than", self.min_len)):
+            srow.addWidget(Field(label, w, max_width=220))
+        srow.addStretch(1)
+        sf.addLayout(srow)
+        c.add(self.silence_box)
 
         adv = QWidget()
-        af = QFormLayout(adv)
-        af.setLabelAlignment(Qt.AlignRight)
+        af = QVBoxLayout(adv)
+        af.setContentsMargins(0, 0, 0, 0)
         self.rate = QComboBox()
         for label, v in RATES:
             self.rate.addItem(label, v)
@@ -115,13 +116,15 @@ class RecorderTab(QWidget):
         self.channels.setCurrentIndex(max(0, self.channels.findData(int(self.s.get("rec_channels", 2)))))
         self.tag = QCheckBox("Add artist, title, album and cover art from the player")
         self.tag.setChecked(bool(self.s.get("rec_tag", True)))
-        af.addRow("Sample rate", self.rate)
-        af.addRow("Channels", self.channels)
-        af.addRow("", self.tag)
-        cl.addWidget(Collapsible("Advanced", adv, False))
-        root.addWidget(c)
+        af.addWidget(Field("Sample rate", self.rate, max_width=300))
+        af.addWidget(Field("Channels", self.channels, max_width=300))
+        af.addWidget(self.tag)
+        self.adv = Collapsible("Advanced", adv, False)
+        c.add(self.adv)
+        self.area.add_card(c, 0, 10)
 
-        lc, ll = card()
+        lc = Card("live", "Recording")
+        self.live_card = lc
         top = QHBoxLayout()
         self.dot = QLabel("●")
         self.dot.setStyleSheet("color:#5d656e; font-size:14pt;")
@@ -132,13 +135,13 @@ class RecorderTab(QWidget):
         top.addWidget(self.dot)
         top.addWidget(self.state, 1)
         top.addWidget(self.clock)
-        ll.addLayout(top)
+        lc.add_layout(top)
         self.track = QLabel("Now playing: —")
         self.track.setWordWrap(True)
-        ll.addWidget(self.track)
+        lc.add(self.track)
         self.meter = LevelMeter()
         self.meter.threshold = float(self.sil_db.value())
-        ll.addWidget(self.meter)
+        lc.add(self.meter)
         brow = QHBoxLayout()
         self.btn_start = primary("●  Start recording")
         self.btn_stop = QPushButton("■  Stop")
@@ -148,18 +151,18 @@ class RecorderTab(QWidget):
         brow.addWidget(self.btn_stop)
         brow.addStretch(1)
         brow.addWidget(self.btn_open)
-        ll.addLayout(brow)
+        lc.add_layout(brow)
         self.rec_hint = muted("")
         self.rec_hint.hide()
-        ll.addWidget(self.rec_hint)
-        root.addWidget(lc)
+        lc.add(self.rec_hint)
+        self.area.add_card(lc, 1, 20)
 
-        fc, fl = card()
-        fl.addWidget(QLabel("Saved this session"))
+        fc = Card("saved", "Saved this session", grow=True)
+        self.saved_card = fc
         self.saved = QListWidget()
         self.saved.setMinimumHeight(100)
-        fl.addWidget(self.saved, 1)
-        root.addWidget(fc, 1)
+        fc.add(self.saved, 1)
+        self.area.add_card(fc, 1, 30)
         self.hint = muted("")
         root.addWidget(self.hint)
 

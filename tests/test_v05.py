@@ -132,14 +132,14 @@ def main() -> int:  # noqa: C901
 
     NX = ".".join(V.split(".")[:2] + [str(int(V.split(".")[2]) + 1)])     # "the next version" for update tests
 
-    @check("version 0.5.x everywhere (package, pyproject, PKGBUILD, Inno Setup, README, changelog; TTS add-on 0.5.0)")
+    @check("version 0.6.x everywhere (package, pyproject, PKGBUILD, Inno Setup, README, changelog; TTS add-on 0.5.1)")
     def _():
-        assert V.startswith("0.5.")
+        assert V.startswith("0.6.")
         assert f'version = "{V}"' in (ROOT / "pyproject.toml").read_text()
         assert f"pkgver={V}" in (ROOT / "packaging/aur/PKGBUILD").read_text()
         assert f'#define AppVersion "{V}"' in (ROOT / "packaging/swale.iss").read_text()
         man = json.loads((ROOT / "swale/addons/official/tts/addon.json").read_text())
-        assert man["version"] == "0.5.0" and man["min_swale"] == "0.5.0"      # TTS add-on unchanged in 0.5.1
+        assert man["version"] == "0.5.1" and man["min_swale"] == "0.5.0"      # 0.6.0: only the wheel fix
         assert f"Version {V}" in (ROOT / "README.md").read_text()
         assert f"## {V}" in (ROOT / "CHANGELOG.md").read_text()
         return V

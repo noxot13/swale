@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.6.0 — 29 November 2026
+
+### Layout (every tab)
+- Every tab is made of **cards** with the label above each control and a short help line under it. Drag a card by its **⠿** handle to move it (the teal line shows where it lands, also into the other column on a wide window); right-click the handle for **Move up / Move down / Move to the other column / Automatic height / Reset layout**.
+- **Resizable**: drag a card's bottom edge to make it taller (never shorter than its content; double-click for automatic height) and the gap between the two columns to change their widths (QSplitter with minimum sizes).
+- The layout is remembered per tab (`card_layouts` in the settings). **Reset layout** at the top right of each tab, and **Settings → Layout → Reset all tab layouts**.
+- **Mouse wheel**: dropdowns, number boxes and sliders that you haven't clicked into pass the wheel on to the page, so scrolling never gets stuck on a control (app-wide, add-ons included). Clicked into, the wheel changes the value as before.
+
+### Downloader
+- **The container you pick is what you get**: WebM no longer arrives as .mp4. When the site's streams don't fit, Swale copies what fits and converts only the rest after the download (*Changing to WebM…*).
+- **MOV** container (H.264 + AAC preferred).
+- **Short links** are followed before yt-dlp or a site helper sees them: t.co, youtu.be, bit.ly, tinyurl, vm.tiktok.com, Suno /s/, reddit /s/ and other shorteners (generic redirect + meta-refresh following). A t.co link to a Suno song becomes a normal Suno download.
+
+### Converter
+- **Video formats**: Shrink, Upscale and the new **Convert video (another format, same size)** save as **MP4, MKV, WebM (VP9 + Opus) or MOV**. VP9 added to the codecs (CPU, libvpx-vp9).
+- **Upscale** gets the same quality and Advanced video options as Shrink.
+- **Change container** works between every pair of **MP4, MKV, MOV and WebM**. When the streams don't fit (for example H.264 into WebM), the row explains why and **Convert them fully instead** re-encodes only what has to change. Subtitles become mov_text (MP4 / MOV) or WebVTT (WebM).
+- New **GIF** section: video preview with play / pause and a timeline (Qt Multimedia; still frames from ffmpeg if it's missing), **Set start / Set end**, **Play selection**, frame rate, width, quality and loop. **GIF** (palettegen + paletteuse in one pass), **animated WebP**, and **GIF / animated WebP → MP4 or WebM**. The **Result** card plays what you made and can load it back as the clip.
+- New **Images** section: **PNG, JPG, WebP, AVIF, HEIC, BMP, TIFF, ICO and still GIF** in any direction, single files, drag & drop or whole folders (with subfolders). Quality, lossless (WebP / AVIF / HEIC), resize (longest side, percent, width, height, exact), background colour for formats without transparency. **Strip metadata** is optional and off by default. **ICO** with the sizes you tick (16–256 px, all on), made square by padding or cropping, small sizes sharpened. **Linux icon set**: one PNG per hicolor size (16–512 px).
+
+### Add-ons
+- **Install add-on package…** checks and installs on a worker thread with a busy bar, so the window never stops responding (the TTS self-test can take a while).
+- **AI Images 0.6.0**: uses Swale's cards (drag, resize, remembered layout, Reset layout); still runs on Swale 0.5.1 with its own simpler cards.
+- **TTS & Ambience 0.5.1**: only the mouse-wheel fix.
+
+### Packaging
+- New dependencies: **Pillow** (+ optional **pillow-heif** for HEIC) and **Qt Multimedia**. The AppImage and the Windows installer bundle them (Qt Multimedia with its FFmpeg plugin); the AUR package depends on `python-pillow`, `qt6-multimedia` and `qt6-multimedia-ffmpeg` (`python-pillow-heif` optional).
+- The runtime number goes to **2**: 0.5.x installs need the full 0.6.0 AppImage / installer once (small core updates resume after that).
+
 ## 0.5.1 — 29 November 2026
 
 ### AI Images (new optional add-on, 0.5.1)

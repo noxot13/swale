@@ -15,6 +15,12 @@ if ! "$VENV/bin/python" -c "import PySide6" 2>/dev/null; then
   "$VENV/bin/python" -m pip install --quiet --upgrade pip
   "$VENV/bin/python" -m pip install --quiet "PySide6-Essentials>=6.6"
 fi
+# 0.6: Qt Multimedia (GIF preview) and Pillow (+ pillow-heif) for the picture converter
+if ! "$VENV/bin/python" -c "import PySide6.QtMultimedia, PIL" 2>/dev/null; then
+  "$VENV/bin/python" -m pip install --quiet "PySide6-Addons==$("$VENV/bin/python" -c 'import PySide6; print(PySide6.__version__)')" "Pillow>=10" \
+    || echo "Note: couldn't install Qt Multimedia / Pillow - the GIF preview shows still frames, pictures need Pillow."
+  "$VENV/bin/python" -m pip install --quiet pillow-heif || echo "Note: pillow-heif not installed - no HEIC pictures."
+fi
 "$VENV/bin/python" -c "import PySide6; print('PySide6', PySide6.__version__)"
 
 mkdir -p "$BIN" "$APPS" "$ICONS/scalable/apps" "$ICONS/256x256/apps"

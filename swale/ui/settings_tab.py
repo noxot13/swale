@@ -5,14 +5,15 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QMessageBox,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QMessageBox,
                                QPushButton, QVBoxLayout, QWidget)
 
 from swale import APP_NAME, __version__
 from swale.addons.official.tts import models
 from swale.core.updater import resolve_ytdlp, update_ytdlp
 from swale.platform import playerctl_bundle, shortcuts
-from swale.ui.widgets import card, h1, muted
+from swale.ui.cards import Card, CardArea, TabHeader, help_label
+from swale.ui.widgets import muted
 
 YTDLP_SRC = [("Auto (newest)", "auto"), ("System copy", "system"), ("Swale's own copy", "managed")]
 
@@ -51,50 +52,48 @@ class SettingsTab(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 18, 22, 14)
         root.setSpacing(12)
-        root.addWidget(h1("Settings"))
-        root.addWidget(muted("App-wide options. Each tab keeps its own save folder on that tab."))
+        self.area = CardArea("settings", self.s)
+        self.header = TabHeader("Settings", "App-wide options. Each tab keeps its own save folder on that tab.",
+                                [self.area])
+        root.addWidget(self.header)
+        root.addWidget(self.area, 1)
 
         # Desktop shortcut
-        c, cl = card()
-        cl.addWidget(QLabel("<b>Desktop shortcut</b>"))
+        c = Card("shortcut", "Desktop shortcut")
         self.sc_state = muted("")
-        cl.addWidget(self.sc_state)
+        c.add(self.sc_state)
         row = QHBoxLayout()
         self.btn_sc_create = QPushButton("Create desktop shortcut")
         self.btn_sc_remove = QPushButton("Remove desktop shortcut")
         row.addWidget(self.btn_sc_create)
         row.addWidget(self.btn_sc_remove)
         row.addStretch(1)
-        cl.addLayout(row)
-        root.addWidget(c)
+        c.add_layout(row)
+        self.area.add_card(c, 0, 10)
 
         # Download history (playlist resume)
-        c, cl = card()
-        cl.addWidget(QLabel("<b>Download history</b>"))
+        c = Card("history", "Download history")
         self.history_state = muted("")
-        cl.addWidget(self.history_state)
+        c.add(self.history_state)
         hrow = QHBoxLayout()
         self.btn_forget = QPushButton("Forget download history")
         hrow.addWidget(self.btn_forget)
         hrow.addStretch(1)
-        cl.addLayout(hrow)
-        cl.addWidget(muted("Swale only uses this list to resume playlists (it skips videos a playlist already "
-                           "downloaded). Links you add one by one always download again. Forgetting the "
-                           "history never deletes any files."))
-        root.addWidget(c)
+        c.add_layout(hrow)
+        c.add(help_label("Swale only uses this list to resume playlists (it skips videos a playlist already "
+                         "downloaded). Links you add one by one always download again. Forgetting the "
+                         "history never deletes any files."))
+        self.area.add_card(c, 0, 20)
 
         # Updates
-        c, cl = card()
-        cl.addWidget(QLabel("<b>Updates</b>"))
-        form = QFormLayout()
-        form.setLabelAlignment(Qt.AlignRight)
+        c = Card("updates", "Updates")
         urow = QHBoxLayout()
         self.btn_app_update = QPushButton("Check for updates")
         urow.addWidget(QLabel(f"{APP_NAME} {__version__}"))
         urow.addSpacing(12)
         urow.addWidget(self.btn_app_update)
         urow.addStretch(1)
-        form.addRow(APP_NAME, urow)
+        c.field(APP_NAME, urow)
         yrow = QHBoxLayout()
         self.yt_src = QComboBox()
         for label, key in YTDLP_SRC:
@@ -104,49 +103,57 @@ class SettingsTab(QWidget):
         yrow.addWidget(self.yt_src)
         yrow.addWidget(self.btn_ytdlp)
         yrow.addStretch(1)
-        form.addRow("yt-dlp", yrow)
-        cl.addLayout(form)
         self.yt_ver = muted("…")
-        cl.addWidget(self.yt_ver)
-        cl.addWidget(muted("Updating yt-dlp fixes most YouTube download hiccups."))
-        root.addWidget(c)
+        c.field("yt-dlp", yrow, self.yt_ver)
+        c.add(help_label("Updating yt-dlp fixes most YouTube download hiccups."))
+        self.area.add_card(c, 0, 30)
+
+        # Layout
+        c = Card("layout", "Layout")
+        lrow = QHBoxLayout()
+        self.btn_reset_layouts = QPushButton("Reset all tab layouts")
+        lrow.addWidget(self.btn_reset_layouts)
+        lrow.addStretch(1)
+        c.add_layout(lrow)
+        c.add(help_label("Every tab's cards back in their original places and sizes. Drag a card by its ⠿ "
+                         "handle to move it, drag its bottom edge to make it taller, right-click the handle "
+                         "for more."))
+        self.area.add_card(c, 0, 40)
 
         # Components & updates (one place for everything Swale uses)
-        c, cl = card()
-        cl.addWidget(QLabel("<b>Components &amp; updates</b>"))
-        cl.addWidget(muted("Swale, yt-dlp, deno, ffmpeg and add-ons - check them all at once, see what each "
-                           "download weighs, update one or all, and roll back if something misbehaves."))
+        c = Card("components", "Components & updates", grow=True)
+        c.add(help_label("Swale, yt-dlp, deno, ffmpeg and add-ons - check them all at once, see what each "
+                         "download weighs, update one or all, and roll back if something misbehaves."))
         from swale.ui.components_panel import ComponentsPanel
         self.components = ComponentsPanel(self.component_list, synchronous=self.synchronous)
-        cl.addWidget(self.components)
-        root.addWidget(c)
+        c.add(self.components, 1)
+        self.area.add_card(c, 1, 50)
 
         # AppImage extras (only shown when running as an AppImage)
-        c, cl = card()
+        c = Card("appimage", "AppImage")
         self.appimage_card = c
-        cl.addWidget(QLabel("<b>AppImage</b>"))
         self.chk_launcher = QCheckBox(f"Show \u201c{shortcuts.APPIMAGE_NAME}\u201d in the app launcher / start menu")
         self.chk_launcher.setChecked(bool(self.s.get("appimage_launcher", True)))
-        cl.addWidget(self.chk_launcher)
-        cl.addWidget(muted("Swale adds its own launcher entry the first time the AppImage runs and keeps it "
-                           "pointing at the AppImage if you move it. Untick to remove the entry."))
+        c.add(self.chk_launcher)
+        c.add(help_label("Swale adds its own launcher entry the first time the AppImage runs and keeps it "
+                         "pointing at the AppImage if you move it. Untick to remove the entry."))
         self.chk_playerctl = QCheckBox("Install the bundled playerctl (track names for recordings)")
         self.chk_playerctl.setChecked(bool(self.s.get("playerctl_bundled", False)))
-        cl.addWidget(self.chk_playerctl)
+        c.add(self.chk_playerctl)
         self.playerctl_state = muted("")
-        cl.addWidget(self.playerctl_state)
+        c.add(self.playerctl_state)
+        self.area.add_card(c, 1, 60)
         c.setVisible(self.is_appimage)
-        root.addWidget(c)
 
         # Kokoro model
-        c, cl = card()
-        cl.addWidget(QLabel("<b>Kokoro TTS model</b> <span style='color:gray'>(TTS &amp; Ambience add-on)</span>"))
+        c = Card("kokoro", "Kokoro TTS model")
+        c.head_widget(muted("TTS & Ambience add-on"))
         self.model_path = QLabel("")
         self.model_path.setWordWrap(True)
         self.model_path.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        cl.addWidget(self.model_path)
+        c.add(self.model_path)
         self.model_state = muted("")
-        cl.addWidget(self.model_state)
+        c.add(self.model_state)
         mrow = QHBoxLayout()
         self.btn_model_browse = QPushButton("Browse…")
         self.btn_model_detect = QPushButton("Auto-detect")
@@ -155,15 +162,21 @@ class SettingsTab(QWidget):
         for b in (self.btn_model_browse, self.btn_model_detect, self.btn_model_delete):
             mrow.addWidget(b)
         mrow.addStretch(1)
-        cl.addLayout(mrow)
-        cl.addWidget(muted("Swale reuses Kokoro files already on this computer (kokoro-v1.0.onnx + "
-                           f"voices-v1.0.bin) instead of downloading {models.SIZE_TEXT} again."))
-        root.addWidget(c)
-        root.addStretch(1)
+        c.add_layout(mrow)
+        c.add(help_label("Swale reuses Kokoro files already on this computer (kokoro-v1.0.onnx + "
+                         f"voices-v1.0.bin) instead of downloading {models.SIZE_TEXT} again."))
+        self.area.add_card(c, 0, 70)
+
+    def reset_all_layouts(self) -> int:
+        from swale.ui.cards import reset_all_layouts
+        n = reset_all_layouts(self.s)
+        self._msg("Every tab layout is back to the original.")
+        return n
 
     def _wire(self) -> None:
         self.btn_sc_create.clicked.connect(self.create_shortcut)
         self.btn_sc_remove.clicked.connect(self.remove_shortcut)
+        self.btn_reset_layouts.clicked.connect(lambda: self.reset_all_layouts())
         self.btn_forget.clicked.connect(lambda: self.forget_history())
         self.btn_app_update.clicked.connect(self.request_update)
         self.yt_src.currentIndexChanged.connect(self._yt_src_changed)

@@ -51,6 +51,8 @@ class MainWindow(QMainWindow):
 
     def __init__(self, settings: Settings | None = None, first_run_prompts: bool = True):
         super().__init__()
+        from swale.ui import wheel
+        wheel.install()          # the wheel scrolls pages; dropdowns / sliders only once clicked into
         self.s = settings or Settings()
         self.tools = None
         self.shortcut_box: QMessageBox | None = None

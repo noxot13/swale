@@ -32,7 +32,7 @@ from typing import Callable
 
 from PySide6.QtCore import QObject, Signal
 
-from swale.core import site_helpers
+from swale.core import containers, site_helpers
 from swale.core.audio import CHANNELS, FORMATS, LOSSLESS, SAMPLE_RATE, ytdlp_audio_format
 from swale.core.error_parser import FriendlyError, parse_error
 from swale.paths import config_dir, firefox_profile_dir
@@ -44,7 +44,8 @@ ACTIVE = (DOWNLOADING, CONVERTING)
 
 VIDEO_HEIGHTS = {"best": None, "2160p": 2160, "1440p": 1440, "1080p": 1080, "720p": 720, "480p": 480,
                  "360p": 360}
-VIDEO_CONTAINERS = ("original", "mp4", "mkv", "webm")
+VIDEO_CONTAINERS = ("original", "mp4", "mkv", "webm", "mov")
+VIDEO_EXTS = {"mp4", "mkv", "webm", "mov", "m4v", "flv", "avi", "3gp", "ts", "mpg", "mpeg", "ogv", "wmv"}
 FPS_CAPS = ("", "60", "30", "24")
 ORIGINAL = "orig"               # audio quality key: keep the source codec, no re-encode
 LARGE_PLAYLIST = 25
@@ -73,7 +74,7 @@ class QueueItem:
     kind: str = "audio"             # audio | video
     quality: str = "320"            # audio format key (mp3_320, flac, orig, ...; "320" = old MP3 key)
                                     # or video key (best/1080p/...)
-    container: str = "mp4"          # video only: original | mp4 | mkv | webm
+    container: str = "mp4"          # video only: original | mp4 | mkv | webm | mov
     fps: str = ""                   # video only: "" (any) | 60 | 30 | 24 = frame-rate cap
     cookies: str = "none"
     subtitles: bool = False
@@ -299,6 +300,9 @@ def build_command(ytdlp: str, item: QueueItem) -> list[str]:
                     "-S", "res,fps,vcodec:vp9,acodec:opus"]
         elif cont == "mkv":
             cmd += ["-f", video_selector(h, fps), "--merge-output-format", "mkv", "--embed-thumbnail"]
+        elif cont == "mov":
+            cmd += ["-f", video_selector(h, fps), "--merge-output-format", "mov/mkv",
+                    "-S", "res,fps,vcodec:h264,acodec:aac"]
         else:                                # original: whatever the site serves, merged as needed
             cmd += ["-f", video_selector(h, fps)]
         cmd += ["--add-metadata"]
@@ -402,6 +406,11 @@ class QueueManager(QObject):
                     cookies=opts.get("cookies", "none"),
                     subtitles=bool(opts.get("subtitles")), auto_subs=bool(opts.get("auto_subs", True)),
                     out_dir=opts.get("out_dir", ""))
+        if site_helpers.is_short_link(url):    # t.co, youtu.be, bit.ly, vm.tiktok.com ... -> the real page
+            real = site_helpers.resolve_short_link(url)
+            if real != url:
+                self.log.emit(f"Short link {url} -> {real}")
+                url = real
         helper = site_helpers.helper_for(url)
         if helper:                       # native site helper (e.g. Suno) - no yt-dlp needed
             title = url
@@ -708,6 +717,8 @@ class QueueManager(QObject):
             self.item_updated.emit(item.id)
             return False
         if rc == 0:
+            if not self._honor_container(item):
+                return False
             if item.fresh:
                 try:
                     final = finalize_fresh(work_dir(item), item_out_dir(item), settings_tag(item))
@@ -734,6 +745,48 @@ class QueueManager(QObject):
         self.item_updated.emit(item.id)
         self.friendly_error.emit(fe)
         return False
+
+    # ---- the format you asked for ------------------------------------------------------
+    def _main_file(self, item: QueueItem) -> Path | None:
+        if item.fresh:
+            w = work_dir(item)
+            files = [f for f in w.iterdir() if f.is_file() and not _is_partial(f)] if w.exists() else []
+            vids = [f for f in files if f.suffix.lower().lstrip(".") in VIDEO_EXTS]
+            return max(vids or files, key=lambda f: f.stat().st_size) if (vids or files) else None
+        if item.filename:
+            f = Path(item.filename)
+            if not f.is_absolute():
+                f = item_out_dir(item) / f
+            return f if f.exists() else None
+        return None
+
+    def _honor_container(self, item: QueueItem) -> bool:
+        """Video downloads: make sure the file is the type picked (WebM stays WebM even when the site
+        only had MP4). Copies the streams when they fit, re-encodes only what doesn't."""
+        if item.kind != "video" or item.container not in containers.VIDEO_FORMATS:
+            return True
+        f = self._main_file(item)
+        if f is None or f.suffix.lower().lstrip(".") not in VIDEO_EXTS:
+            return True
+        if containers.current_format(f) == item.container:
+            return True
+        label = containers.FORMAT_LABELS[item.container]
+        item.status, item.progress, item.detail = CONVERTING, 100.0, f"Changing to {label}…"
+        self.item_updated.emit(item.id)
+        self.log.emit(f"The site sent {f.suffix.lstrip('.').upper()} - changing it to {label} as asked.")
+        try:
+            new, how = containers.ensure_container(f, item.container, log=self.log.emit, cancel=self._stop.is_set)
+        except RuntimeError as e:
+            if self._stop.is_set():
+                item.status, item.detail = PAUSED, "Paused"
+            else:
+                item.status, item.detail = FAILED, str(e)
+            self.item_updated.emit(item.id)
+            return False
+        self.log.emit(f"{label}: {how or 'kept'} -> {new.name}")
+        if not item.fresh:
+            item.filename = str(new)
+        return True
 
     # ---- native site helpers -----------------------------------------------------------
     def _record(self, item: QueueItem) -> None:
@@ -783,6 +836,10 @@ class QueueManager(QObject):
             self.friendly_error.emit(fe)
             return False
         item.title = info.title or item.title
+        item.filename = str(path)
+        if not self._honor_container(item):
+            return False
+        path = Path(item.filename)
         if item.fresh:
             try:
                 path = finalize_fresh(out, item_out_dir(item), settings_tag(item)) or path

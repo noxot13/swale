@@ -2,7 +2,8 @@
 
     python trim_windows.py <Swale>/python
 
-Keeps QtCore / QtGui / QtWidgets / QtSvg / QtSvgWidgets, the qwindows platform plugin,
+Keeps QtCore / QtGui / QtWidgets / QtSvg / QtSvgWidgets / QtMultimedia, the qwindows platform plugin,
+the FFmpeg multimedia plugin,
 the Windows styles, image formats and SVG icons; drops Qt Quick / QML / Designer /
 WebEngine-style extras, tools and headers. Every remaining .pyd / .dll must have all of
 its imports inside the bundle or in Windows itself, otherwise this exits non-zero.
@@ -15,12 +16,13 @@ from pathlib import Path
 
 import pefile
 
-KEEP_PYD = {"QtCore", "QtGui", "QtWidgets", "QtSvg", "QtSvgWidgets"}
+KEEP_PYD = {"QtCore", "QtGui", "QtWidgets", "QtSvg", "QtSvgWidgets", "QtMultimedia"}
 KEEP_PLUGINS = {
     "platforms": {"qwindows.dll", "qoffscreen.dll", "qminimal.dll"},
     "styles": None,
     "imageformats": {"qsvg.dll", "qico.dll", "qjpeg.dll", "qgif.dll", "qwebp.dll"},
     "iconengines": None,
+    "multimedia": {"ffmpegmediaplugin.dll"},      # GIF preview (Qt's own FFmpeg build)
 }
 # DLLs every Windows 10/11 x64 has (system32), incl. the UCRT api sets.
 SYSTEM = {

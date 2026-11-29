@@ -8,7 +8,7 @@
 #
 # Everything is pinned and checksum-verified:
 #   * CPython 3.14 for Windows (python-build-standalone) + pinned win_amd64 wheels
-#     (requirements-windows.txt: PySide6-Essentials, soundcard, numpy, cffi, winrt-*)
+#     (requirements-windows.txt: PySide6-Essentials + Addons, Pillow, pillow-heif, soundcard, numpy, cffi, winrt-*)
 #   * tools in bin/: ffmpeg + ffprobe (+ ffplay) "essentials" build (gyan.dev), yt-dlp.exe, deno.exe
 #   * NSIS 3 + mingw-w64 from Debian 13 packages (unpacked locally, no root needed) to build
 #     the installer and the tiny native Swale.exe launcher (icon, no console window)

@@ -1,8 +1,12 @@
 # Windows runtime packages bundled into Swale's Python (win_amd64, CPython 3.14), pinned by hash.
-# Qt GUI, WASAPI loopback (soundcard + numpy/cffi) and Windows Media Session (winrt-*).
+# Qt GUI (+ Qt Multimedia for the GIF preview), Pillow + pillow-heif (pictures),
+# WASAPI loopback (soundcard + numpy/cffi) and Windows Media Session (winrt-*).
 cffi==2.1.1 --hash=sha256:3222ba5d678f80a030e6afbcc33dc1ae5cb45facabb61cee2c7016b8432fde48
+pillow==13.0.0 --hash=sha256:f7cbb7a64e7ec664775195e4f81923bc8a93d9451b963f844e59118f63147a7a
+pillow-heif==1.9.0 --hash=sha256:d662256ccc7648909d6240b7b399c9f3e64cb44bc717045cbd39114577299e36
 numpy==2.5.5 --hash=sha256:20145b11776d2f7570cd61351b156a51d3a341822282095baa819d87272bc710
 pycparser==3.12 --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e
+pyside6-addons==6.12.0 --hash=sha256:98d8d62010da6605344cee83e5c96fb846170a1f2d924523f10f5d92078b02b0
 pyside6-essentials==6.12.0 --hash=sha256:c9a95102aa23c1f86516a30d5a9be37552d324eee7e567eb7508973f1218cb42
 shiboken6==6.12.0 --hash=sha256:a1906cb8116869178c64b6bab52623bbc8b4ceed7b30bfc3c9aa0f6e67f6438e
 soundcard==0.4.6 --hash=sha256:ab44b8c1033ac6ec49c5d618ce096dab9b60c7d7a427c92bef15856e5ebb3e09

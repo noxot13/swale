@@ -107,7 +107,9 @@ def main() -> int:  # noqa: C901
     @check("AI Images is an official add-on: manifest, registry, sidebar glyph, notes pages, version")
     def _():
         man = json.loads((ROOT / "swale/addons/official/images/addon.json").read_text())
-        assert man["id"] == "images" and man["name"] == "AI Images" and man["min_swale"] == V, man
+        assert man["id"] == "images" and man["name"] == "AI Images" and man["version"] == V, man
+        # runs on 0.5.1 too (falls back to its own cards there), so 0.5.x users can install the zip
+        assert tuple(map(int, man["min_swale"].split("."))) <= tuple(map(int, V.split("."))), man
         from swale.addons import official
         assert "images" in official.OFFICIAL_IDS
         names = [a.name for a in official.official_addons()]
@@ -985,8 +987,9 @@ time.sleep(60)
         WIN.resize(1900, 1000)
         pump(app, 0.5)
         assert tab.area.columns == 2, tab.area.width()
-        left = {tab.area.card(k).geometry().x() for k in ("model", "settings", "hires")}
-        right = {tab.area.card(k).geometry().x() for k in ("prompt", "results", "generate")}
+        x = lambda k: tab.area.card(k).mapTo(tab.area, QPoint(0, 0)).x()  # noqa: E731
+        left = {x(k) for k in ("model", "settings", "hires")}
+        right = {x(k) for k in ("prompt", "results", "generate")}
         assert len(left) == 1 and len(right) == 1 and min(right) > max(left)
         from swale.addons.official.images.cards import FIELD_MAX, Card, Field
         for i in range(3):

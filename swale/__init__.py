@@ -1,5 +1,5 @@
 """Swale - a calm little media toolkit (download, record, convert)."""
-__version__ = "0.5.1"
+__version__ = "0.6.0"
 APP_NAME = "Swale"
 APP_ID = "swale"
 # GitHub "owner/repo" used for update checks. Override with SWALE_GITHUB_REPO if needed.
@@ -7,9 +7,9 @@ GITHUB_REPO: str | None = "noxot13/swale"
 # Package name on the AUR (used to build the update command).
 AUR_PACKAGE = "swale"
 # Runtime generation of the AppImage / Windows bundles (Python 3.14 + PySide6 6.12 with
-# QtCore/Gui/Widgets/Svg/DBus, bundled tools). A small core update (swale-core-<ver>-rt<N>.zip)
+# QtCore/Gui/Widgets/Svg/DBus + QtMultimedia (2), Pillow (2), bundled tools). A small core update (swale-core-<ver>-rt<N>.zip)
 # only installs on a bundle with the same number; bump it whenever new code needs a new bundle.
-RUNTIME = 1
+RUNTIME = 2
 
 # ---- small core updates ------------------------------------------------------------------
 # The AppImage and the Windows build can update just Swale's own Python code: the newer

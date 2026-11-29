@@ -9,11 +9,12 @@ from __future__ import annotations
 import threading
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QMessageBox, QProgressBar,
+from PySide6.QtWidgets import (QAbstractItemView, QHeaderView, QLabel, QMessageBox, QProgressBar,
                                QPushButton,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from swale.core import components as comp
+from swale.ui.cards import FlowLayout
 from swale.ui.widgets import muted
 
 STATUS_TEXT = {"update": "Update available", "repair": "Needs repair", "current": "Up to date",
@@ -71,7 +72,7 @@ class ComponentsPanel(QWidget):
             h.setSectionResizeMode(i, QHeaderView.ResizeToContents)
         h.setSectionResizeMode(4, QHeaderView.Stretch)
         lay.addWidget(self.tree)
-        row = QHBoxLayout()
+        row = FlowLayout()
         self.btn_check = QPushButton("Check all")
         self.btn_update = QPushButton("Update selected")
         self.btn_update_all = QPushButton("Update all")
