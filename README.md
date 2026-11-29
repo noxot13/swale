@@ -70,6 +70,22 @@ Makes pictures from a text description on your own computer, using [ComfyUI](htt
 
 The tab covers checkpoints (SDXL / Pony / Illustrious / SD 1.5, with VAE override and CLIP skip), Krea 2 / Flux and Anima, plus LoRAs, presets and a gallery. It has one **Start / Stop image engine (ComfyUI)** button, and closing Swale always stops the ComfyUI it started. It never stops one you started yourself. Offline updates: `swale-addon-images-<ver>.zip` with **Install add-on package…**.
 
+#### Getting models
+
+Swale doesn't ship any models. Put the files in ComfyUI's `models` folder, then press **Refresh lists**. With Swale's own ComfyUI that folder is `%LOCALAPPDATA%\swale\addons\images\ComfyUI\models\` on Windows and `~/.local/share/swale/addons/images/ComfyUI/models/` on Linux. If you use your own ComfyUI, it's that ComfyUI's `models` folder.
+
+| Model type | Main file goes in | Extra files it needs |
+|---|---|---|
+| SDXL / Pony / Illustrious / SD 1.5 checkpoint | `checkpoints` | none (optional VAE in `vae`) |
+| Krea 2 / Flux | `diffusion_models` (or `unet`) | text encoders in `text_encoders`, Flux VAE (`ae.safetensors`) in `vae` |
+| Anima | `diffusion_models` | `qwen_3_06b_base.safetensors` in `text_encoders`, `qwen_image_vae.safetensors` in `vae` |
+| LoRAs | `loras` | none |
+
+Where to find models: [Civitai](https://civitai.com) (SFW), [civitai.red](https://civitai.red) (NSFW), and [Hugging Face](https://huggingface.co).
+
+**NSFW and gated models:** some downloads only work when you're logged in. On Civitai/civitai.red, log in and download in your browser, or create a free API key under your account settings. On Hugging Face, log in and accept the model's terms, or use a free access token. Public models download without any account.
+
+
 ### From source
 
 Requirements: Python 3.10+, PySide6, ffmpeg, yt-dlp (or let Swale download its own), deno. Optional: playerctl, pip (for add-ons).
