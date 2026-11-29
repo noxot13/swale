@@ -8,7 +8,7 @@ from typing import Any
 
 from swale.paths import config_dir, default_folders
 
-SETTINGS_VERSION = 3
+SETTINGS_VERSION = 4
 FOLDER_KEYS = ("dl_audio_dir", "dl_video_dir", "rec_dir", "conv_out_dir", "tts_out_dir")
 
 DEFAULTS: dict[str, Any] = {
@@ -18,9 +18,9 @@ DEFAULTS: dict[str, Any] = {
     "shortcut_prompted": False,
     # Downloader
     "dl_mode": "audio",
-    "dl_audio_quality": "mp3_320",   # shared format key, or "orig" (no re-encode)
-    "dl_video_quality": "best",
-    "dl_container": "mp4",     # mp4 | mkv | webm | original
+    "dl_audio_quality": "orig",      # shared format key, or "orig" (no re-encode) - 0.5 default
+    "dl_video_quality": "best",      # Best available
+    "dl_container": "original",      # original (as served) | mp4 | mkv | webm - 0.5 default
     "dl_fps": "",              # "" = any, else frame-rate cap
     "dl_cookies": "none",
     "dl_subtitles": False,
@@ -105,6 +105,7 @@ class Settings:
             q = str(saved.get("dl_audio_quality", ""))
             if q.isdigit():
                 self._data["dl_audio_quality"] = f"mp3_{q}"
+            self._migrate_v4(saved)
             self._data["settings_version"] = SETTINGS_VERSION
             return True
         for key, tail in _OLD_DEFAULT_TAILS.items():
@@ -127,8 +128,20 @@ class Settings:
             self._data["dl_audio_quality"] = f"mp3_{q}"
         for k in ("rec_split", "rec_mpris_names", "conv_mp3_quality"):
             self._data.pop(k, None)
+        self._migrate_v4(saved)
         self._data["settings_version"] = SETTINGS_VERSION
         return True
+
+    def _migrate_v4(self, saved: dict) -> None:
+        """Swale 0.5: the Downloader's defaults became Original audio and Best available video in
+        its Original (as served) container. Settings still on the old defaults (MP3 320 / MP4)
+        move to the new ones; anything else someone picked stays as it was."""
+        if int(saved.get("settings_version", 1)) >= 4:
+            return
+        if str(self._data.get("dl_audio_quality")) in ("mp3_320", "320"):
+            self._data["dl_audio_quality"] = DEFAULTS["dl_audio_quality"]
+        if self._data.get("dl_container") == "mp4":
+            self._data["dl_container"] = DEFAULTS["dl_container"]
 
     def get(self, key: str, default: Any = None) -> Any:
         v = self._data.get(key, DEFAULTS.get(key, default))

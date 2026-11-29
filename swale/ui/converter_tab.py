@@ -14,14 +14,14 @@ from swale.core.converter import MEDIA_EXT, Converter, Job
 from swale.core.tools import best_hw_encoder, encoder_label
 from swale.ui.widgets import Collapsible, FolderPicker, RawLog, card, h1, muted, open_folder, primary
 
-SHRINK_Q = [("High quality (bigger)", "high"), ("Balanced · max 1080p", "balanced"), ("Small · max 720p", "small"),
-            ("Phone · 1080p, 30 fps", "phone_hd"), ("Phone · 720p, 30 fps (smallest)", "phone_small")]
+SHRINK_Q = [("High quality", "high"), ("Balanced · max 1080p", "balanced"), ("Small · max 720p", "small"),
+            ("Phone · 1080p, 30 fps", "phone_hd"), ("Phone · 720p, 30 fps", "phone_small")]
 UPSCALE_Q = [("720p", 720), ("1080p (Full HD)", 1080), ("1440p", 1440), ("2160p (4K)", 2160)]
 RES_Q = [("Preset size", 0), ("Keep original size", -1), ("2160p", 2160), ("1440p", 1440), ("1080p", 1080),
          ("720p", 720), ("480p", 480), ("360p", 360)]
 FPS_Q = [("Preset / original", 0), ("Max 60 fps", 60), ("Max 30 fps", 30), ("Max 24 fps", 24)]
-VCODEC_Q = [("H.264 (plays everywhere)", "h264"), ("H.265 / HEVC (smaller)", "hevc"), ("AV1 (smallest, slow)", "av1")]
-SPEED_Q = [("Fast", "fast"), ("Medium", "medium"), ("Slow (smaller file)", "slow")]
+VCODEC_Q = [("H.264 (plays everywhere)", "h264"), ("H.265 / HEVC", "hevc"), ("AV1 (slow to encode)", "av1")]
+SPEED_Q = [("Fast", "fast"), ("Medium", "medium"), ("Slow", "slow")]
 VAUDIO_Q = [("AAC", "aac"), ("Opus", "opus"), ("MP3", "mp3"), ("Keep original audio (copy)", "copy")]
 VKBPS_Q = [("320 kbps", 320), ("256 kbps", 256), ("192 kbps", 192), ("160 kbps", 160), ("128 kbps", 128)]
 REMUX_Q = [("MKV → MP4", "mp4"), ("MP4 → MKV", "mkv")]
@@ -263,7 +263,7 @@ class ConverterTab(QWidget):
         self.vadv.setVisible(video)
         self.v_res.setEnabled(m == "shrink")
         hints = {
-            "audio": "Default: MP3 320 kbps. Cover art is kept - videos get their embedded art or a frame as the cover.",
+            "audio": "Cover art is kept - videos get their embedded art or a frame as the cover.",
             "shrink": "Re-encodes to a smaller MP4 using your graphics card when it can (NVIDIA, AMD or "
                       "Intel), otherwise the CPU. Sizes count the short side, so phone videos work too. "
                       "Audio is AAC 320 kbps unless you change it under Advanced video options.",

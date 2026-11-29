@@ -16,14 +16,13 @@ VORBIS_BITRATES = ["320", "256", "192", "128"]
 def _fmt_table() -> dict[str, tuple[str, str, list[str]]]:
     t: dict[str, tuple[str, str, list[str]]] = {}
     for kb in MP3_BITRATES:
-        tail = " (best)" if kb == "320" else " (small)" if kb == "128" else ""
-        t[f"mp3_{kb}"] = (f"MP3 — {kb} kbps{tail}", "mp3", ["-c:a", "libmp3lame", "-b:a", f"{kb}k"])
+        t[f"mp3_{kb}"] = (f"MP3 — {kb} kbps", "mp3", ["-c:a", "libmp3lame", "-b:a", f"{kb}k"])
     t["flac"] = ("FLAC (lossless)", "flac", ["-c:a", "flac"])
     t["alac"] = ("ALAC (lossless, Apple M4A)", "m4a", ["-c:a", "alac"])
     t["wav"] = ("WAV (uncompressed)", "wav", ["-c:a", "pcm_s16le"])
     for kb in OPUS_BITRATES:
         key = "opus" if kb == "128" else f"opus_{kb}"
-        t[key] = (f"Opus (OGG) — {kb} kbps" + (" (small)" if kb == "96" else ""), "ogg",
+        t[key] = (f"Opus (OGG) — {kb} kbps", "ogg",
                   ["-c:a", "libopus", "-b:a", f"{kb}k"])
     for kb in AAC_BITRATES:
         key = "m4a" if kb == "256" else f"aac_{kb}"
