@@ -7,6 +7,7 @@ from __future__ import annotations
 import sys
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from swale import __version__
@@ -51,8 +52,12 @@ class NotesTab(QWidget):
     title = "Notes"
     icon = "help-about"
 
+    BASE_PT = 10.5
+    ZOOM_MIN, ZOOM_MAX = -4, 14
+
     def __init__(self, settings=None, status=None, parent=None, addons=None, opener=None):
         super().__init__(parent)
+        self.s = settings
         self.status = status
         self.addons = addons             # callable -> add-on objects whose pages to include
         self.opener = opener             # tests replace the browser
@@ -77,7 +82,8 @@ class NotesTab(QWidget):
         lay.addWidget(self.state)
 
         c, cl = card()
-        cl.addWidget(QLabel("<b>Quick tips</b>"))
+        self.tips_title = QLabel("<b>Quick tips</b>")
+        cl.addWidget(self.tips_title)
         self.tip_labels = []
         for head, text, anchor in TIPS:
             lbl = QLabel(f"<b>{head}</b> - {text} <a href='#{anchor}'>More…</a>")
@@ -87,7 +93,37 @@ class NotesTab(QWidget):
             cl.addWidget(lbl)
             self.tip_labels.append(lbl)
         lay.addWidget(c)
+        self.zoom_hint = muted("Ctrl + mouse wheel or Ctrl +/- zooms the tips, Ctrl+0 resets.")
+        lay.addWidget(self.zoom_hint)
         lay.addStretch(1)
+        # the quick tips zoom like the old Notes page did: Ctrl+wheel, Ctrl +/-, Ctrl+0
+        for keys, step in (("Ctrl++", 1), ("Ctrl+=", 1), ("Ctrl+-", -1), ("Ctrl+0", 0)):
+            sc = QShortcut(QKeySequence(keys), self)
+            sc.setContext(Qt.WidgetWithChildrenShortcut)
+            sc.activated.connect(lambda st=step: self.set_zoom(0 if st == 0 else self.zoom + st))
+        self.zoom = 0
+        try:
+            self.set_zoom(int(self.s.get("notes_zoom", 0) or 0) if self.s is not None else 0, save=False)
+        except (TypeError, ValueError):
+            self.set_zoom(0, save=False)
+
+    # ---- zoom (quick tips) --------------------------------------------------------------
+    def set_zoom(self, steps: int, save: bool = True) -> None:
+        self.zoom = max(self.ZOOM_MIN, min(self.ZOOM_MAX, int(steps)))
+        pt = self.BASE_PT + self.zoom
+        for lbl in (self.tips_title, *self.tip_labels):
+            lbl.setStyleSheet(f"font-size: {pt:.1f}pt;")
+        if save and self.s is not None:
+            self.s.set("notes_zoom", self.zoom)
+
+    def wheelEvent(self, e) -> None:
+        if e.modifiers() & Qt.ControlModifier:
+            dy = e.angleDelta().y()
+            if dy:
+                self.set_zoom(self.zoom + (1 if dy > 0 else -1))
+            e.accept()
+            return
+        super().wheelEvent(e)
 
     def _addon_objects(self):
         try:
