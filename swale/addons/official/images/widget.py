@@ -19,7 +19,7 @@ from swale.paths import config_dir, data_dir, user_folder
 from swale.ui.widgets import Collapsible, FolderPicker, RawLog, h1, muted, open_folder
 
 from . import config, generate, meta, models, workflows as wf
-from .cards import FIELD_MAX, Card, CardArea, Field, help_label
+from .cards import FIELD_MAX, Card, CardArea, Field, guard_wheel, help_label
 from .engine import EngineError, ImageEngine
 
 SAMPLERS = ["euler", "euler_ancestral", "dpmpp_2m", "dpmpp_2m_sde", "dpmpp_sde", "dpmpp_3m_sde", "er_sde",
@@ -307,6 +307,7 @@ class ImagesWidget(QWidget):
         root.addWidget(self.raw)
         root.addStretch(1)
         self._refresh_presets()
+        guard_wheel(self)
 
     # ---- the cards (each one self-contained; CardArea decides where it goes)
     def _card_model(self) -> Card:

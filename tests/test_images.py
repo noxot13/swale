@@ -1013,6 +1013,60 @@ time.sleep(60)
         tab.type.setCurrentIndex(0)
         return f"{len(tab.area.cards)} cards"
 
+    @check("the tab: mouse wheel over an unclicked dropdown / number box scrolls the page, value unchanged")
+    def _():
+        from PySide6.QtCore import QPoint, QPointF
+        from PySide6.QtGui import QWheelEvent
+        from PySide6.QtWidgets import QScrollArea
+        tab = TAB
+        WIN.resize(1100, 700)
+        pump(app, 0.5)
+        sa = tab.parentWidget()
+        while sa is not None and not isinstance(sa, QScrollArea):
+            sa = sa.parentWidget()
+        assert sa is not None, "the tab isn't inside a scroll area"
+        bar = sa.verticalScrollBar()
+        assert bar.maximum() > 200, bar.maximum()
+
+        def wheel(w, dy=-120, direct=False):
+            # through the window, like a real mouse wheel (or straight to the control)
+            c = w.rect().center()
+            pos = QPointF(c if direct else w.mapTo(WIN, c))
+            ev = QWheelEvent(pos, QPointF(w.mapToGlobal(c)), QPoint(0, 0), QPoint(0, dy),
+                             Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+            app.sendEvent(w if direct else WIN.windowHandle(), ev)
+            pump(app, 0.1)
+
+        out = []
+        for w, get in ((tab.sampler, tab.sampler.currentIndex), (tab.steps, tab.steps.value),
+                       (tab.cfg, tab.cfg.value)):
+            sa.ensureWidgetVisible(w, 0, 150)
+            bar.setValue(min(bar.value(), bar.maximum() - 150))
+            pump(app, 0.1)
+            tab.btn_gen.setFocus()
+            w.clearFocus()
+            assert not w.hasFocus()
+            before, top = get(), bar.value()
+            wheel(w)
+            assert get() == before, (type(w).__name__, before, get())            # value untouched
+            assert bar.value() > top, (type(w).__name__, top, bar.value())
+            out.append(f"{type(w).__name__} {top}->{bar.value()}")
+        # once clicked into (focus), the wheel changes the value as before
+        WIN.activateWindow()
+        pump(app, 0.2)
+        sa.ensureWidgetVisible(tab.steps, 0, 150)
+        tab.steps.setFocus(Qt.MouseFocusReason)
+        pump(app, 0.2)
+        if tab.steps.hasFocus():
+            v, top = tab.steps.value(), bar.value()
+            wheel(tab.steps, 120, direct=True)
+            assert tab.steps.value() != v and bar.value() == top, (v, tab.steps.value())
+            tab.steps.setValue(v)
+            out.append("focused: value changes")
+        tab.btn_gen.setFocus()
+        bar.setValue(0)
+        return "; ".join(out)
+
     @check("the tab: Generate waits for the model lists (no 'pick a model' race); first click with an empty pick works")
     def _():
         tab = TAB

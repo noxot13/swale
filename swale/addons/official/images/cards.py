@@ -11,14 +11,67 @@ screen or get squeezed to the edge.
 from __future__ import annotations
 
 import shiboken6
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QBoxLayout, QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtCore import QEvent, QObject, QPointF, Qt, Signal
+from PySide6.QtGui import QWheelEvent
+from PySide6.QtWidgets import (QAbstractScrollArea, QAbstractSlider, QAbstractSpinBox, QApplication, QBoxLayout,
+                               QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QScrollBar, QSizePolicy,
+                               QVBoxLayout, QWidget)
 
 from swale.ui.widgets import muted
 
 FIELD_MAX = 640            # a control never gets wider than this (px)
 TWO_COLUMNS_AT = 1240      # the card area switches to two columns from this width (px)
 ONE_COLUMN_MAX = 980       # in one column the cards stop growing here
+
+
+class _WheelGuard(QObject):
+    """Stops a dropdown, number box or slider from grabbing the mouse wheel while the page scrolls past
+    it: unless it has been clicked into (has focus), the wheel event is passed on to the page."""
+
+    def eventFilter(self, obj, e) -> bool:  # noqa: N802 - Qt name
+        if e.type() != QEvent.Wheel or not isinstance(obj, QWidget) or obj.hasFocus():
+            return False        # clicked into: the wheel changes the value as usual
+        # The control itself never sees the wheel, so its value stays. The page scrolls instead: hand
+        # the wheel to the scroll area around it (works for every kind of wheel event), or, with none,
+        # leave it unaccepted so Qt passes it on to the parent widgets.
+        area = obj.parentWidget()
+        while area is not None and not isinstance(area, QAbstractScrollArea):
+            area = area.parentWidget()
+        if area is None:
+            e.ignore()
+            return True
+        vp = area.viewport()
+        pos = QPointF(vp.mapFromGlobal(e.globalPosition().toPoint()))
+        fwd = QWheelEvent(pos, e.globalPosition(), e.pixelDelta(), e.angleDelta(), e.buttons(),
+                          e.modifiers(), e.phase(), e.inverted(), e.source())
+        QApplication.sendEvent(vp, fwd)
+        e.setAccepted(fwd.isAccepted())
+        return True
+
+
+_GUARD: _WheelGuard | None = None
+WHEEL_TYPES = (QComboBox, QAbstractSpinBox, QAbstractSlider)
+
+
+def guard_wheel(root: QWidget) -> int:
+    """Give every dropdown/number box/slider under root the wheel guard (and click/tab focus only, so
+    hovering never focuses it). Safe to call again; returns how many controls are guarded."""
+    global _GUARD  # noqa: PLW0603
+    if _GUARD is None:
+        _GUARD = _WheelGuard()
+    n = 0
+    for t in WHEEL_TYPES:
+        for w in root.findChildren(t):
+            if isinstance(w, QScrollBar):
+                continue        # lists and text boxes keep scrolling with their own scroll bars
+            if not w.property("_swale_wheel_guard"):
+                w.setFocusPolicy(Qt.StrongFocus)
+                w.installEventFilter(_GUARD)
+                for part in w.findChildren(QLineEdit):     # a number box's text part gets the wheel first
+                    part.installEventFilter(_GUARD)
+                w.setProperty("_swale_wheel_guard", True)
+            n += 1
+    return n
 
 
 def help_label(text: str) -> QLabel:
