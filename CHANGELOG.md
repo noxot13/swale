@@ -26,7 +26,7 @@
 - **TTS & Ambience 0.5.1**: only the mouse-wheel fix.
 
 ### Packaging
-- New dependencies: **Pillow** (+ optional **pillow-heif** for HEIC) and **Qt Multimedia**. The AppImage and the Windows installer bundle them (Qt Multimedia with its FFmpeg plugin); the AUR package depends on `python-pillow`, `qt6-multimedia` and `qt6-multimedia-ffmpeg` (`python-pillow-heif` optional).
+- New dependencies: **Pillow** + **pillow-heif** (HEIC) and **Qt Multimedia**. The AppImage and the Windows installer bundle them (Qt Multimedia with its FFmpeg plugin); the AUR package depends on `python-pillow`, `python-pillow-heif`, `qt6-multimedia` and `qt6-multimedia-ffmpeg` (all in the official repos). A pip install without pillow-heif still works, HEIC is then greyed out.
 - The runtime number goes to **2**: 0.5.x installs need the full 0.6.0 AppImage / installer once (small core updates resume after that).
 
 ## 0.5.1 — 29 November 2026

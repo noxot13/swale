@@ -56,7 +56,7 @@ Until then, download `PKGBUILD` and `swale-0.6.0.tar.gz` from the [v0.6.0 releas
 makepkg -si
 ```
 
-That builds Swale and installs it with Python, PySide6, Qt Multimedia, Pillow, ffmpeg, yt-dlp, deno and playerctl from the official repos (HEIC pictures need `python-pillow-heif`, optional).
+That builds Swale and installs it with Python, PySide6, Qt Multimedia, Pillow (with HEIC support), ffmpeg, yt-dlp, deno and playerctl from the official repos.
 
 ### TTS & Ambience (optional add-on)
 

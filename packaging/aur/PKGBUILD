@@ -8,9 +8,8 @@ pkgdesc="Calm media toolkit: yt-dlp downloader, system-audio recorder, video/GIF
 url="https://github.com/noxot13/swale"
 arch=('any')
 license=('MIT')
-depends=('python' 'pyside6' 'qt6-multimedia' 'qt6-multimedia-ffmpeg' 'python-pillow' 'ffmpeg' 'yt-dlp' 'deno' 'playerctl')
+depends=('python' 'pyside6' 'qt6-multimedia' 'qt6-multimedia-ffmpeg' 'python-pillow' 'python-pillow-heif' 'ffmpeg' 'yt-dlp' 'deno' 'playerctl')
 optdepends=('python-pip: install optional add-ons such as TTS & Ambience'
-            'python-pillow-heif: HEIC pictures in the Converter (AUR)'
             'libpulse: parec capture'
             'pipewire-pulse: PipeWire capture'
             'libva-utils: check AMD/Intel GPU video encoding')

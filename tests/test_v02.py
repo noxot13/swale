@@ -921,7 +921,7 @@ print('SWALE|  50.0%|1.0MiB/s|00:01'); print('[download] Destination: /tmp/' + u
     @check("packaging: PKGBUILD deps, PyInstaller spec, Inno Setup script")
     def _():
         pk = (ROOT / "packaging/aur/PKGBUILD").read_text()
-        assert f"pkgver={swale.__version__}" in pk and "depends=('python' 'pyside6' 'qt6-multimedia' 'qt6-multimedia-ffmpeg' 'python-pillow' 'ffmpeg' 'yt-dlp' 'deno' 'playerctl')" in pk
+        assert f"pkgver={swale.__version__}" in pk and "depends=('python' 'pyside6' 'qt6-multimedia' 'qt6-multimedia-ffmpeg' 'python-pillow' 'python-pillow-heif' 'ffmpeg' 'yt-dlp' 'deno' 'playerctl')" in pk
         iss = (ROOT / "packaging/swale.iss").read_text()
         assert "PrivilegesRequiredOverridesAllowed=dialog" in iss and "Create a desktop shortcut" in iss
         assert f'#define AppVersion "{swale.__version__}"' in iss
