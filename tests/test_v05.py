@@ -132,14 +132,14 @@ def main() -> int:  # noqa: C901
 
     NX = ".".join(V.split(".")[:2] + [str(int(V.split(".")[2]) + 1)])     # "the next version" for update tests
 
-    @check("version 0.6.x everywhere (package, pyproject, PKGBUILD, Inno Setup, README, changelog; TTS add-on 0.5.1)")
+    @check("version 0.6.x everywhere (package, pyproject, PKGBUILD, Inno Setup, README, changelog; TTS add-on 0.6.0)")
     def _():
         assert V.startswith("0.6.")
         assert f'version = "{V}"' in (ROOT / "pyproject.toml").read_text()
         assert f"pkgver={V}" in (ROOT / "packaging/aur/PKGBUILD").read_text()
         assert f'#define AppVersion "{V}"' in (ROOT / "packaging/swale.iss").read_text()
         man = json.loads((ROOT / "swale/addons/official/tts/addon.json").read_text())
-        assert man["version"] == "0.5.1" and man["min_swale"] == "0.5.0"      # 0.6.0: only the wheel fix
+        assert man["version"] == "0.6.0" and man["min_swale"] == "0.5.0"      # cards on 0.6, forms on 0.5.x
         assert f"Version {V}" in (ROOT / "README.md").read_text()
         assert f"## {V}" in (ROOT / "CHANGELOG.md").read_text()
         return V
@@ -505,16 +505,16 @@ def main() -> int:  # noqa: C901
                                                 b"    def _old_selftest(self) -> str:")
                         zf.writestr(f"tts/{p.relative_to(src).as_posix()}", data)
             return z
-        man = official.install_addon_package(make_pkg("0.5.5", b"        return 'test clip OK (1.0 s)'"))
-        assert man["version"] == "0.5.5"
+        man = official.install_addon_package(make_pkg("0.6.5", b"        return 'test clip OK (1.0 s)'"))
+        assert man["version"] == "0.6.5"
         try:
-            official.install_addon_package(make_pkg("0.5.6", b"        raise RuntimeError('silent clip')"))
+            official.install_addon_package(make_pkg("0.6.6", b"        raise RuntimeError('silent clip')"))
             raise AssertionError("failing self-test accepted")
         except official.PackageError as e:
             assert "silent clip" in str(e) and "kept" in str(e).lower(), e
-        assert json.loads((addon_code_dir() / "tts/addon.json").read_text())["version"] == "0.5.5"
+        assert json.loads((addon_code_dir() / "tts/addon.json").read_text())["version"] == "0.6.5"
         shutil.rmtree(addon_code_dir() / "tts", ignore_errors=True)
-        return "0.5.5 passed; 0.5.6 failed its clip and was rolled back"
+        return "0.6.5 passed; 0.6.6 failed its clip and was rolled back"
 
     @check("Components: a rolled-back update pops up an alert; add-ons keep one backup, pruned once proven")
     def _():

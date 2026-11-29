@@ -334,11 +334,20 @@ class TTSWidget(QWidget):
 
     # ---- UI -----------------------------------------------------------------
     def _build(self) -> None:
-        root = QVBoxLayout(self)
-        root.setContentsMargins(22, 18, 22, 14)
-        root.setSpacing(12)
-        root.addWidget(h1("TTS & Ambience"))
-        root.addWidget(muted("Write or load a script, pick a voice, press Make audio. Everything runs offline."))
+        self._make_controls()
+        import importlib
+        try:                            # Swale 0.6+: the app's cards (drag, resize, remembered layout)
+            _cards = importlib.import_module("swale.ui.cards")
+        except ImportError:             # Swale 0.5.x: the earlier single-column forms
+            _cards = None
+        if _cards is not None:
+            self._layout_cards(_cards)
+        else:
+            self._layout_legacy()
+        self.add_layer(engine.Ambience(source="builtin", kind="rain", on=False), sync=False)
+
+    def _make_controls(self) -> None:
+        """Every control of the tab; _layout_cards / _layout_legacy only place them."""
         # One Start / Stop button for the Kokoro engine (loads the voice model into memory).
         from swale.ui.engine_toggle import EngineToggle
         self.engine_toggle = EngineToggle("TTS engine (Kokoro)", start=engine.KokoroEngine.get,
@@ -347,16 +356,11 @@ class TTSWidget(QWidget):
         self.engine_toggle.setToolTip("Loads the Kokoro voice model into memory (about 0.5-1 GB) or frees it "
                                       "again. Make audio starts it by itself when needed; closing Swale "
                                       "always stops it.")
-        root.addWidget(self.engine_toggle)
-
         # Script
-        c, cl = card()
         self.script = QPlainTextEdit()
         self.script.setPlaceholderText("Type your script here.\n\nLeave a blank line between paragraphs for a "
                                        "natural pause. Add [pause 2] or [pause 1.5s] for exact pauses.")
         self.script.setMinimumHeight(180)
-        cl.addWidget(self.script, 1)
-        row = QHBoxLayout()
         self.btn_load = QPushButton("Load .txt…")
         self.btn_save = QPushButton("Save .txt…")
         self.btn_export = QPushButton("Export Cleaned .txt…")
@@ -369,31 +373,11 @@ class TTSWidget(QWidget):
         self.para_pause.setSuffix(" s")
         self.chars = QLabel("0 characters")
         self.chars.setObjectName("muted")
-        row.addWidget(self.btn_load)
-        row.addWidget(self.btn_export)
-        row.addWidget(self.btn_save)
-        row.addSpacing(12)
-        row.addWidget(QLabel("Paragraph pause"))
-        row.addWidget(self.para_pause)
-        row.addStretch(1)
-        row.addWidget(self.chars)
-        cl.addLayout(row)
-        root.addWidget(c, 1)
-
         # Voice
-        vc, vl = card()
-        form = QFormLayout()
-        form.setLabelAlignment(Qt.AlignRight)
-        prow = QHBoxLayout()
         self.preset = QComboBox()
         self.preset.setMinimumWidth(200)
         self.btn_preset_save = QPushButton("Save preset…")
         self.btn_preset_del = QPushButton("Delete")
-        prow.addWidget(self.preset, 1)
-        prow.addWidget(self.btn_preset_save)
-        prow.addWidget(self.btn_preset_del)
-        form.addRow("Preset", prow)
-        crow = QHBoxLayout()
         self.voice_count = QComboBox()
         for n in range(1, engine.MAX_VOICES + 1):
             self.voice_count.addItem("1 voice" if n == 1 else f"{n} voices (blend)", n)
@@ -413,41 +397,17 @@ class TTSWidget(QWidget):
             b.setMinimumWidth(48)
             self.solo_btns.append(b)
             sl.addWidget(b)
-        crow.addWidget(self.voice_count)
-        crow.addWidget(self.btn_preview)
-        crow.addSpacing(10)
-        crow.addWidget(self.solo_box)
-        crow.addStretch(1)
-        form.addRow("Voices", crow)
-        vl.addLayout(form)
-        self.voice_rows: list[VoiceRow] = []
-        rows_box = QVBoxLayout()
-        rows_box.setContentsMargins(0, 0, 0, 0)
-        for i in range(engine.MAX_VOICES):
-            r = VoiceRow(i + 1, ROW_DEFAULT_VOICES[i])
-            self.voice_rows.append(r)
-            rows_box.addWidget(r)
-        vl.addLayout(rows_box)
+        self.voice_rows: list[VoiceRow] = [VoiceRow(i + 1, ROW_DEFAULT_VOICES[i]) for i in range(engine.MAX_VOICES)]
         self.voice = self.voice_rows[0].combo        # compatibility alias
-        form2 = QFormLayout()
-        form2.setLabelAlignment(Qt.AlignRight)
-        srow = QHBoxLayout()
         self.speed = QSlider(Qt.Horizontal)
         self.speed.setRange(50, 200)
         self.speed.setValue(100)
         self.speed_lbl = QLabel("1.00×")
         self.speed_lbl.setMinimumWidth(50)
-        srow.addWidget(self.speed, 1)
-        srow.addWidget(self.speed_lbl)
-        form2.addRow("Speed", srow)
-        vl.addLayout(form2)
-
-        # Pronunciations (collapsible)
-        pw = QWidget()
-        pl = QVBoxLayout(pw)
-        pl.setContentsMargins(0, 0, 0, 0)
-        pl.addWidget(muted("Words the voice gets wrong: write how they should sound. Click a cell to edit, "
-                           "Tab moves between Word and Spoken as. Matches whole words, ignoring upper/lower case."))
+        # Pronunciations
+        self.pron_help = muted("Words the voice gets wrong: write how they should sound. Click a cell to edit, "
+                               "Tab moves between Word and Spoken as. Matches whole words, ignoring upper/lower case.")
+        self.pron_help.setWordWrap(True)
         self.pron = QTableWidget(0, 2)
         self.pron.setHorizontalHeaderLabels(["Word", "Spoken as"])
         self.pron.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
@@ -456,83 +416,183 @@ class TTSWidget(QWidget):
         self.pron.setEditTriggers(QAbstractItemView.AllEditTriggers)
         self.pron.setTabKeyNavigation(True)
         self.pron.setMinimumHeight(130)
-        pl.addWidget(self.pron)
-        prow2 = QHBoxLayout()
         self.btn_pron_add = QPushButton("Add word")
         self.btn_pron_del = QPushButton("Remove")
-        prow2.addWidget(self.btn_pron_add)
-        prow2.addWidget(self.btn_pron_del)
-        prow2.addStretch(1)
-        pl.addLayout(prow2)
-        self.pron_section = Collapsible("Pronunciations", pw, False)
-        vl.addWidget(self.pron_section)
-        root.addWidget(vc)
-
+        self.pron_section = None
         # Ambience (any number of layers; layer 1 can be None but is never removed)
-        ac, al = card()
-        al.addWidget(QLabel("<b>Background ambience</b>"))
-        al.addWidget(muted("Stack as many layers as you like: rain, noise, tones or your own audio. Each layer has "
-                           "its own volume and a solo preview."))
+        self.amb_help = muted("Stack as many layers as you like: rain, noise, tones or your own audio. Each layer "
+                              "has its own volume and a solo preview.")
+        self.amb_help.setWordWrap(True)
         self.layers_box = QVBoxLayout()
         self.layers_box.setContentsMargins(0, 0, 0, 0)
         self.layers_box.setSpacing(8)
-        al.addLayout(self.layers_box)
-        arow = QHBoxLayout()
         self.btn_add_layer = QPushButton("+ Add layer")
-        arow.addWidget(self.btn_add_layer)
-        arow.addSpacing(16)
-        arow.addWidget(QLabel("Fade in"))
         self.fade_in = QDoubleSpinBox()
         self.fade_out = QDoubleSpinBox()
         for sp in (self.fade_in, self.fade_out):
             sp.setRange(0, 30)
             sp.setSingleStep(0.5)
             sp.setSuffix(" s")
-        arow.addWidget(self.fade_in)
-        arow.addSpacing(8)
-        arow.addWidget(QLabel("out"))
-        arow.addWidget(self.fade_out)
-        arow.addStretch(1)
-        al.addLayout(arow)
-        root.addWidget(ac)
-        self.add_layer(engine.Ambience(source="builtin", kind="rain", on=False), sync=False)
-
         # Output
-        oc, ol = card()
-        of = QFormLayout()
-        of.setLabelAlignment(Qt.AlignRight)
         self.fmt = QComboBox()
         fill_format_combo(self.fmt, DEFAULT_FORMAT)
         self.fmt_hint = muted("")
-        frow_ = QHBoxLayout()
-        frow_.addWidget(self.fmt, 1)
-        frow_.addWidget(self.fmt_hint, 2)
-        of.addRow("Save as", frow_)
         self.out_dir = FolderPicker(self.s.get("tts_out_dir", ""))
-        of.addRow("Folder", self.out_dir)
         self.out_name = QLineEdit()
         self.out_name.setPlaceholderText("File name (optional - made from the first words)")
-        of.addRow("File name", self.out_name)
-        ol.addLayout(of)
         self.bar = QProgressBar()
         self.bar.setRange(0, 1000)
         self.bar.setVisible(False)          # only shown while working
-        ol.addWidget(self.bar)
         self.state = muted("Ready")
-        ol.addWidget(self.state)
-        brow2 = QHBoxLayout()
         self.btn_make = primary("Make audio")
         self.btn_cancel = QPushButton("Cancel")
         self.btn_cancel.setEnabled(False)
         self.btn_play = QPushButton("▶ Play")
         self.btn_play.setEnabled(False)
         self.btn_open = QPushButton("Open folder")
-        brow2.addWidget(self.btn_make)
-        brow2.addWidget(self.btn_cancel)
-        brow2.addStretch(1)
-        brow2.addWidget(self.btn_play)
-        brow2.addWidget(self.btn_open)
-        ol.addLayout(brow2)
+
+    @staticmethod
+    def _row(*items, stretch_at: int | None = None) -> QHBoxLayout:
+        """A row of widgets; ints are spacing, None is a stretch."""
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        for it in items:
+            if it is None:
+                row.addStretch(1)
+            elif isinstance(it, int):
+                row.addSpacing(it)
+            elif isinstance(it, tuple):
+                row.addWidget(it[0], it[1])
+            else:
+                row.addWidget(it)
+        return row
+
+    def _layout_cards(self, C) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 18, 22, 14)
+        root.setSpacing(12)
+        self.header = C.TabHeader("TTS & Ambience", "Write or load a script, pick a voice, press Make audio. "
+                                  "Everything runs offline.")
+        root.addWidget(self.header)
+        ec = C.Card("tts-engine")
+        ec.add(self.engine_toggle)
+        root.addWidget(ec)
+        self.area = C.CardArea("tts", self.s)
+        self.header.add_area(self.area)
+        root.addWidget(self.area, 1)
+
+        # Script (takes the spare height of its column)
+        sc = C.Card("tts-script", "Script", grow=True)
+        sc.add(self.script, 1)
+        files = C.FlowLayout()
+        for b in (self.btn_load, self.btn_export, self.btn_save):
+            files.addWidget(b)
+        sc.add_layout(files)
+        prow = self._row(self.para_pause, None, self.chars)
+        sc.add(C.Field("Paragraph pause", prow, "Silence added at each blank line between paragraphs."))
+
+        # Voice
+        vc = C.Card("tts-voice", "Voice")
+        vc.add(C.Field("Preset", self._row((self.preset, 1), self.btn_preset_save, self.btn_preset_del),
+                       max_width=None))
+        vc.add(C.Field("Voices", self._row(self.voice_count, self.btn_preview, 10, self.solo_box, None),
+                       "Two or more voices are blended into one; the sliders set how much of each.", max_width=None))
+        for r in self.voice_rows:
+            vc.add(r)
+        vc.add(C.Field("Speed", self._row((self.speed, 1), self.speed_lbl)))
+
+        # Pronunciations
+        pc = C.Card("tts-pron", "Pronunciations")
+        pc.add(self.pron_help)
+        pc.add(self.pron, 1)
+        pc.add_layout(self._row(self.btn_pron_add, self.btn_pron_del, None))
+
+        # Ambience
+        ac = C.Card("tts-ambience", "Background ambience")
+        ac.add(self.amb_help)
+        ac.add_layout(self.layers_box)
+        ac.add_layout(self._row(self.btn_add_layer, None))
+        ac.add(C.Field("Fade in / out", self._row(self.fade_in, 8, QLabel("out"), self.fade_out, None),
+                       "Fades the ambience at the start and the end of the track."))
+
+        # Output
+        oc = C.Card("tts-output", "Output")
+        oc.add(C.Field("Save as", self._row((self.fmt, 1), (self.fmt_hint, 2)), max_width=None))
+        oc.add(C.Field("Folder", self.out_dir, max_width=None))
+        oc.add(C.Field("File name", self.out_name))
+        oc.add(self.bar)
+        oc.add(self.state)
+        brow = C.FlowLayout()
+        for b in (self.btn_make, self.btn_cancel):
+            brow.addWidget(b)
+        brow.addStretch()
+        for b in (self.btn_play, self.btn_open):
+            brow.addWidget(b)
+        oc.add_layout(brow)
+
+        self.cards_by_id = {}
+        for card, col, order in ((sc, 0, 10), (vc, 1, 20), (pc, 0, 30), (ac, 1, 40), (oc, 1, 50)):
+            self.cards_by_id[card.card_id] = card
+            self.area.add_card(card, col, order)
+
+    def _layout_legacy(self) -> None:
+        """Swale 0.5.x: one column of plain cards with side labels (as in TTS 0.5.1)."""
+        self.header = None
+        self.area = None
+        self.cards_by_id = {}
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 18, 22, 14)
+        root.setSpacing(12)
+        root.addWidget(h1("TTS & Ambience"))
+        root.addWidget(muted("Write or load a script, pick a voice, press Make audio. Everything runs offline."))
+        root.addWidget(self.engine_toggle)
+
+        c, cl = card()
+        cl.addWidget(self.script, 1)
+        cl.addLayout(self._row(self.btn_load, self.btn_export, self.btn_save, 12, QLabel("Paragraph pause"),
+                               self.para_pause, None, self.chars))
+        root.addWidget(c, 1)
+
+        vc, vl = card()
+        form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignRight)
+        form.addRow("Preset", self._row((self.preset, 1), self.btn_preset_save, self.btn_preset_del))
+        form.addRow("Voices", self._row(self.voice_count, self.btn_preview, 10, self.solo_box, None))
+        vl.addLayout(form)
+        for r in self.voice_rows:
+            vl.addWidget(r)
+        form2 = QFormLayout()
+        form2.setLabelAlignment(Qt.AlignRight)
+        form2.addRow("Speed", self._row((self.speed, 1), self.speed_lbl))
+        vl.addLayout(form2)
+        pw = QWidget()
+        pl = QVBoxLayout(pw)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.addWidget(self.pron_help)
+        pl.addWidget(self.pron)
+        pl.addLayout(self._row(self.btn_pron_add, self.btn_pron_del, None))
+        self.pron_section = Collapsible("Pronunciations", pw, False)
+        vl.addWidget(self.pron_section)
+        root.addWidget(vc)
+
+        ac, al = card()
+        al.addWidget(QLabel("<b>Background ambience</b>"))
+        al.addWidget(self.amb_help)
+        al.addLayout(self.layers_box)
+        al.addLayout(self._row(self.btn_add_layer, 16, QLabel("Fade in"), self.fade_in, 8, QLabel("out"),
+                               self.fade_out, None))
+        root.addWidget(ac)
+
+        oc, ol = card()
+        of = QFormLayout()
+        of.setLabelAlignment(Qt.AlignRight)
+        of.addRow("Save as", self._row((self.fmt, 1), (self.fmt_hint, 2)))
+        of.addRow("Folder", self.out_dir)
+        of.addRow("File name", self.out_name)
+        ol.addLayout(of)
+        ol.addWidget(self.bar)
+        ol.addWidget(self.state)
+        ol.addLayout(self._row(self.btn_make, self.btn_cancel, None, self.btn_play, self.btn_open))
         root.addWidget(oc)
 
     def _wire(self) -> None:
@@ -825,7 +885,8 @@ class TTSWidget(QWidget):
 
     def add_pron_row(self) -> int:
         """Add word: reuse a row whose Word is still empty instead of piling up blank rows."""
-        self.pron_section.set_open(True)
+        if self.pron_section is not None:
+            self.pron_section.set_open(True)
         r = self._blank_word_row()
         if r < 0:
             r = self._add_pron_row("", "", save=False, edit=False)

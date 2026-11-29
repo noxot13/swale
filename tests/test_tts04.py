@@ -105,9 +105,74 @@ def main() -> int:  # noqa: C901
     w.show()
     app.processEvents()
 
-    @check("manifest 0.5.1 (min_swale 0.5.0)")
+    @check("manifest 0.6.0 (min_swale 0.5.0)")
     def _():
-        assert man["version"] == "0.5.1" and man["min_swale"] == "0.5.0"
+        assert man["version"] == "0.6.0" and man["min_swale"] == "0.5.0"
+
+    @check("TTS tab uses Swale's cards: Reset layout, 5 movable / resizable cards, labels above controls, "
+           "layout remembered and reset")
+    def _():
+        from PySide6.QtWidgets import QComboBox
+        from swale.ui.cards import Card, CardArea, Field, TabHeader
+        assert isinstance(w.header, TabHeader) and w.header.btn_reset.text() == "Reset layout"
+        assert isinstance(w.area, CardArea) and w.area.key == "tts" and w.area in w.header.areas
+        ids = [c.card_id for c, _w, _o in w.area.cards]
+        assert ids == ["tts-script", "tts-voice", "tts-pron", "tts-ambience", "tts-output"], ids
+        assert all(isinstance(c, Card) and c.handle.isVisibleTo(c) for c, _w, _o in w.area.cards)
+        assert w.cards_by_id["tts-script"].grow
+        fields = {f.label.text(): f for f in w.findChildren(Field)}
+        for name in ("Preset", "Voices", "Speed", "Paragraph pause", "Fade in / out", "Save as", "Folder",
+                     "File name"):
+            assert name in fields, (name, sorted(fields))
+        f = fields["Save as"]
+        assert f.control is not None and isinstance(w.fmt, QComboBox)
+        lg = f.label.mapTo(w, f.label.rect().bottomLeft())
+        cg = w.fmt.mapTo(w, w.fmt.rect().topLeft())
+        assert cg.y() >= lg.y() - 1, (lg, cg)
+        # every control still lives in exactly one card
+        for x in (w.script, w.preset, w.voice_count, w.solo_box, w.speed, w.pron, w.btn_add_layer, w.fade_in,
+                  w.fmt, w.out_dir, w.out_name, w.btn_make, w.btn_play, w.btn_open, *w.voice_rows, *w.layer_rows):
+            p = x.parentWidget()
+            while p is not None and not isinstance(p, Card):
+                p = p.parentWidget()
+            assert p is not None, x
+        # move a card, remembered in the settings; Reset layout puts it back
+        w.area.move_card("tts-output", 0, 0)
+        app.processEvents()
+        before = dict(tset.get("card_layouts") or {})
+        assert before.get("tts"), before
+        w.header.reset()
+        app.processEvents()
+        assert "tts" not in (tset.get("card_layouts") or {}), tset.get("card_layouts")
+        return f"cards {ids}; move saved under card_layouts['tts'], Reset layout clears it"
+
+    @check("TTS add-on on Swale 0.5.x (no swale.ui.cards): the earlier forms, same controls, still works")
+    def _():
+        from PySide6.QtWidgets import QFormLayout
+        from swale.ui.widgets import Collapsible
+        saved = sys.modules.get("swale.ui.cards")
+        sys.modules["swale.ui.cards"] = None          # import fails like on Swale 0.5.x
+        try:
+            lw = TTSWidget(AddonContext(settings=Settings(TMP / "legacy.json")))
+        finally:
+            if saved is not None:
+                sys.modules["swale.ui.cards"] = saved
+            else:
+                sys.modules.pop("swale.ui.cards", None)
+        lw.resize(1000, 1400)
+        lw.show()
+        app.processEvents()
+        assert lw.area is None and isinstance(lw.pron_section, Collapsible)
+        assert len(lw.findChildren(QFormLayout)) >= 3
+        assert lw.layer_rows and lw.voice_rows[0].isVisibleTo(lw)
+        lw.script.setPlainText("Hello there.")
+        assert lw.chars.text() == "12 characters"
+        lw.voice_count.setCurrentIndex(lw.voice_count.findData(2))
+        app.processEvents()
+        assert lw.solo_box.isVisibleTo(lw)
+        lw.shutdown() if hasattr(lw, "shutdown") else None
+        lw.close()
+        return "forms layout builds and wires up"
 
     @check("Voice 2 defaults to af_bella; solo Preview 1-4 sit beside the mix Preview, only with 2+ voices")
     def _():

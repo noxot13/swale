@@ -118,13 +118,13 @@ def main() -> int:  # noqa: C901
        "-c:a", "libopus", str(vp9))
 
     # ------------------------------------------------------------------ version
-    @check("version 0.6.0: package, RUNTIME 2, AI Images 0.6.0 (runs on 0.5.1+), TTS 0.5.1")
+    @check("version 0.6.0: package, RUNTIME 2, AI Images 0.6.0 (runs on 0.5.1+), TTS 0.6.0 (runs on 0.5.0+)")
     def _():
         assert V == "0.6.0" and swale.RUNTIME == 2
         im = json.loads((ROOT / "swale/addons/official/images/addon.json").read_text())
         tts = json.loads((ROOT / "swale/addons/official/tts/addon.json").read_text())
         assert im["version"] == "0.6.0" and im["min_swale"] == "0.5.1", im
-        assert tts["version"] == "0.5.1" and tts["min_swale"] == "0.5.0", tts
+        assert tts["version"] == "0.6.0" and tts["min_swale"] == "0.5.0", tts
         return f"{V} rt{swale.RUNTIME}"
 
     from swale.app import MainWindow
@@ -767,14 +767,14 @@ def main() -> int:  # noqa: C901
         return "clean"
 
     # ------------------------------------------------------------------ packages
-    @check("update packages: add-on zips (images 0.6.0, tts 0.5.1) and the rt2 core zip carry the new code")
+    @check("update packages: add-on zips (images 0.6.0, tts 0.6.0) and the rt2 core zip carry the new code")
     def _():
         o = TMP / "pkgs"
         r = subprocess.run([sys.executable, str(ROOT / "packaging/make-update-packages.py"), str(o)],
                            capture_output=True, text=True)
         assert r.returncode == 0, r.stderr[-800:]
         names = sorted(p.name for p in o.iterdir())
-        assert f"swale-addon-images-0.6.0.zip" in names and "swale-addon-tts-0.5.1.zip" in names, names
+        assert f"swale-addon-images-0.6.0.zip" in names and "swale-addon-tts-0.6.0.zip" in names, names
         core = o / f"swale-core-{V}-rt2.zip"
         with zipfile.ZipFile(core) as z:
             nl = z.namelist()
@@ -782,8 +782,9 @@ def main() -> int:  # noqa: C901
                          "swale/ui/image_section.py", "swale/core/gif.py", "swale/core/imageconv.py",
                          "swale/core/containers.py"):
                 assert need in nl, need
-        with zipfile.ZipFile(o / "swale-addon-tts-0.5.1.zip") as z:
+        with zipfile.ZipFile(o / "swale-addon-tts-0.6.0.zip") as z:
             assert any(n.endswith("_wheel.py") for n in z.namelist())
+            assert "_layout_cards" in z.read("tts/widget.py").decode()
         return ", ".join(names)
 
     win.close()
