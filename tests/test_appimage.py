@@ -200,7 +200,10 @@ def main() -> int:
             env = {"PATH": "/usr/bin:/bin"}
             for f in elf_files(root):
                 n += 1
-                r = subprocess.run(["ldd", str(f)], capture_output=True, text=True, env=env)
+                e = env
+                if f.name == "playerctl":       # runs with LD_LIBRARY_PATH=<AppDir>/usr/lib (playerctl_bundle)
+                    e = dict(env, LD_LIBRARY_PATH=str(root / "usr/lib"))
+                r = subprocess.run(["ldd", str(f)], capture_output=True, text=True, env=e)
                 for line in r.stdout.splitlines():
                     if "not found" in line:
                         missing.append(f"{f.relative_to(root)}: {line.strip()}")

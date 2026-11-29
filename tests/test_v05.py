@@ -434,6 +434,10 @@ def main() -> int:  # noqa: C901
         env = dict(os.environ, APPIMAGE=str(TMP / "Swale.AppImage"), PYTHONPATH=str(ROOT))
         code = "import swale; print(swale.__version__, swale.BUNDLED_VERSION, bool(swale.CORE_OVERLAY), " \
                "swale.CORE_UPDATE_FAILED or '-'); import swale.app"
+        quick = [subprocess.run([sys.executable, "-c", code, "--version"], capture_output=True, text=True,
+                                env=env, cwd=str(TMP)).stdout.strip() for _n in range(3)]
+        assert set(quick) == {"0.5.1 0.5.0 True -"}, quick            # --version / --check never count
+        assert json.loads((cu.core_root("appimage") / "state.json").read_text()).get("starts", 0) == 0
         outs = [subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env,
                                cwd=str(TMP)).stdout.strip() for _n in range(3)]
         assert outs[0] == "0.5.1 0.5.0 True -" and outs[1] == outs[0], outs

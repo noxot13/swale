@@ -345,6 +345,12 @@ class MainWindow(QMainWindow):
 
     # ---- lifecycle ------------------------------------------------------------------
     def closeEvent(self, e) -> None:
+        try:   # a core update that got as far as a normal close has proven it starts
+            from swale.core import core_update
+            if core_update.running_overlay():
+                core_update.mark_good()
+        except Exception:  # noqa: BLE001
+            pass
         for p in self.pages:
             fn = getattr(p.widget, "shutdown", None)
             if fn:

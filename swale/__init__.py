@@ -62,7 +62,9 @@ def _core_overlay():  # noqa: C901 - kept self-contained on purpose (runs before
         state = {"version": man["version"], "status": "trial", "starts": 0}
     if state.get("status") == "bad":
         return ("failed", man["version"])
-    if state.get("status") != "good":
+    # only real (window) starts count; `swale --version` / `--check` exit at once by design
+    quick = any(a in ("--version", "--check", "-h", "--help") for a in sys.argv[1:])
+    if state.get("status") != "good" and not quick:
         state["starts"] = int(state.get("starts", 0)) + 1
         if state["starts"] > 2:                 # started twice without ever opening properly
             state["status"] = "bad"
