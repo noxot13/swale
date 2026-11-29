@@ -5,9 +5,9 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QGuiApplication
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox,
-                               QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QPlainTextEdit,
-                               QProgressBar, QPushButton, QRadioButton, QTreeWidget, QTreeWidgetItem,
-                               QVBoxLayout, QWidget)
+                               QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu, QMessageBox,
+                               QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QTreeWidget,
+                               QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from swale.core import browser_login
 from swale.core import queue_manager as qm
@@ -40,6 +40,8 @@ class DownloaderTab(QWidget):
         self.queue = qm.QueueManager(settings, self._ytdlp_path, self)
         self._rows: dict[str, QTreeWidgetItem] = {}
         self._yt_cache: tuple[str, str | None] | None = None
+        # Confirmation hook for Clear all (tests replace it); returns True for "Yes".
+        self.confirm = self._confirm_dialog
         self._build()
         self._wire()
         self._rebuild_rows()
@@ -193,8 +195,9 @@ class DownloaderTab(QWidget):
         top.addWidget(self.q_summary, 1)
         ql.addLayout(top)
         self.tree = QTreeWidget()
-        self.tree.setColumnCount(4)
-        self.tree.setHeaderLabels(["Title", "Status", "Progress", "Details"])
+        self.tree.setColumnCount(5)
+        self.tree.setHeaderLabels(["Title", "Status", "Progress", "Details", ""])
+        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.setRootIsDecorated(False)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.tree.setAlternatingRowColors(False)
@@ -203,8 +206,10 @@ class DownloaderTab(QWidget):
         hdr.setSectionResizeMode(1, QHeaderView.ResizeToContents)
         hdr.setSectionResizeMode(2, QHeaderView.Fixed)
         hdr.setSectionResizeMode(3, QHeaderView.Interactive)
+        hdr.setSectionResizeMode(4, QHeaderView.Fixed)
         hdr.resizeSection(2, 150)
         hdr.resizeSection(3, 190)
+        hdr.resizeSection(4, 140)
         self.tree.setMinimumHeight(170)
         ql.addWidget(self.tree, 1)
         brow = QHBoxLayout()
@@ -212,9 +217,14 @@ class DownloaderTab(QWidget):
         self.btn_pause = QPushButton("Pause")
         self.btn_retry = QPushButton("Retry Failed")
         self.btn_clear = QPushButton("Clear Done")
+        self.btn_clear.setToolTip("Remove finished rows (failed ones stay so you can see what didn't download)")
+        self.btn_clear_all = QPushButton("Clear all")
+        self.btn_clear_all.setToolTip("Empty the whole queue. Stops a running download and deletes its unfinished "
+                                      "file; files that already finished are never deleted.")
         self.btn_remove = QPushButton("Remove")
         self.btn_open = QPushButton("Open folder")
-        for b in (self.btn_resume, self.btn_pause, self.btn_retry, self.btn_clear, self.btn_remove):
+        for b in (self.btn_resume, self.btn_pause, self.btn_retry, self.btn_clear, self.btn_clear_all,
+                  self.btn_remove):
             brow.addWidget(b)
         brow.addStretch(1)
         brow.addWidget(self.btn_open)
@@ -233,6 +243,8 @@ class DownloaderTab(QWidget):
         self.btn_pause.clicked.connect(self.queue.pause)
         self.btn_retry.clicked.connect(self.queue.retry_failed)
         self.btn_clear.clicked.connect(self.queue.clear_done)
+        self.btn_clear_all.clicked.connect(self.clear_all)
+        self.tree.customContextMenuRequested.connect(self._context_menu)
         self.btn_remove.clicked.connect(self._remove_selected)
         self.btn_open.clicked.connect(lambda: open_folder(self._out_dir()))
         self.adv.toggled.connect(lambda on: self.s.set("dl_advanced_open", on))
@@ -292,17 +304,20 @@ class DownloaderTab(QWidget):
             cur = self.urls.toPlainText().strip()
             self.urls.setPlainText((cur + "\n" + t).strip())
 
+    def current_opts(self) -> dict:
+        audio = self.rb_audio.isChecked()
+        return dict(kind="audio" if audio else "video", quality=self.quality.currentData(),
+                    container=self.container.currentData(), fps=self.fps.currentData(),
+                    cookies=self.cookies.currentData(),
+                    subtitles=self.subs.isChecked(), auto_subs=self.auto_subs.isChecked(),
+                    out_dir=self._out_dir())
+
     def _download(self) -> None:
         urls = self.urls.toPlainText().split()
         if not urls:
             self.status.showMessage("Paste a link first.", 4000)
             return
-        audio = self.rb_audio.isChecked()
-        opts = dict(kind="audio" if audio else "video", quality=self.quality.currentData(),
-                    container=self.container.currentData(), fps=self.fps.currentData(),
-                    cookies=self.cookies.currentData(),
-                    subtitles=self.subs.isChecked(), auto_subs=self.auto_subs.isChecked(),
-                    out_dir=self._out_dir())
+        opts = self.current_opts()
         self.store_settings()
         self.urls.clear()
         self.banner.hide()
@@ -311,6 +326,57 @@ class DownloaderTab(QWidget):
     def _remove_selected(self) -> None:
         ids = [it.data(0, Qt.UserRole) for it in self.tree.selectedItems()]
         if ids:
+            self.queue.remove(ids)
+
+    # ---- Clear all / Download again ---------------------------------------------
+    def _confirm_dialog(self, title: str, text: str) -> bool:
+        box = QMessageBox(QMessageBox.Question, title, text, QMessageBox.Yes | QMessageBox.No, self)
+        box.setDefaultButton(QMessageBox.No)
+        return box.exec() == QMessageBox.Yes
+
+    def clear_all(self) -> bool:
+        """Empty the queue. Asks first only when something is downloading, waiting or paused."""
+        if not self.queue.items:
+            return False
+        if self.queue.pending() and not self.confirm(
+                "Clear all", "Stop and clear everything?\n\nThe running download stops and its unfinished "
+                             "file is deleted. Files that already finished stay where they are."):
+            return False
+        self.queue.clear_all()
+        self.banner.hide()
+        return True
+
+    def download_again(self, ids: list[str] | None = None) -> int:
+        """Queue the given (or selected) rows again with the settings currently picked above."""
+        if ids is None:
+            ids = [it.data(0, Qt.UserRole) for it in self.tree.selectedItems()]
+        ids = [i for i in ids if self.queue.get(i)]
+        if not ids:
+            return 0
+        self.store_settings()
+        return len(self.queue.download_again(ids, self.current_opts()))
+
+    def _context_menu(self, pos) -> None:
+        row = self.tree.itemAt(pos)
+        if row is None:
+            return
+        if not row.isSelected():
+            self.tree.clearSelection()
+            row.setSelected(True)
+        ids = [it.data(0, Qt.UserRole) for it in self.tree.selectedItems()]
+        menu = QMenu(self)
+        again = menu.addAction("Download again")
+        folder = menu.addAction("Open folder")
+        remove = menu.addAction("Remove")
+        self._last_menu = menu
+        act = menu.exec(self.tree.viewport().mapToGlobal(pos))
+        if act is again:
+            self.download_again(ids)
+        elif act is folder:
+            it = self.queue.get(ids[0])
+            if it:
+                open_folder(str(qm.item_out_dir(it)))
+        elif act is remove:
             self.queue.remove(ids)
 
     def _row_double_clicked(self, row: QTreeWidgetItem, _col: int) -> None:
@@ -332,6 +398,17 @@ class DownloaderTab(QWidget):
             bar.setRange(0, 1000)
             bar.setTextVisible(True)
             self.tree.setItemWidget(row, 2, bar)
+            again = QPushButton("Download again")
+            again.setObjectName("rowbtn")
+            again.setToolTip("Download this link again with the settings picked above "
+                             "(saved under a new name - nothing is overwritten)")
+            again.clicked.connect(lambda _=False, i=it.id: self.download_again([i]))
+            # in a holder: the view shows its cell widgets itself, so hiding must happen inside
+            holder = QWidget()
+            hl = QHBoxLayout(holder)
+            hl.setContentsMargins(0, 0, 0, 0)
+            hl.addWidget(again)
+            self.tree.setItemWidget(row, 4, holder)
             self._rows[it.id] = row
             self._paint(it, row)
         self._summary()
@@ -355,6 +432,14 @@ class DownloaderTab(QWidget):
         if isinstance(bar, QProgressBar):
             bar.setValue(int(it.progress * 10))
             bar.setFormat(f"{it.progress:.0f}%")
+        again = self.again_button(row)
+        if again is not None:
+            again.setVisible(it.status == qm.DONE)
+
+    def again_button(self, row: QTreeWidgetItem) -> QPushButton | None:
+        """The row's "Download again" button (shown only once the row is Done)."""
+        holder = self.tree.itemWidget(row, 4)
+        return holder.findChild(QPushButton) if holder is not None else None
 
     def _summary(self) -> None:
         c = self.queue.counts()

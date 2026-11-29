@@ -2,9 +2,13 @@
 
 * Saved to ~/.config/swale/queue.json after every change (survives restarts).
 * Playlists are expanded into one item per video (yt-dlp --flat-playlist -J).
-* Finished videos are recorded by unique ID in a yt-dlp --download-archive, so
-  resuming is safe even if the playlist was edited or reordered meanwhile.
-  (Audio and video keep separate archives so you can grab both of one video.)
+* Playlist items: finished videos are recorded by unique ID in a yt-dlp
+  --download-archive, so resuming is safe even if the playlist was edited or reordered
+  meanwhile. (Audio and video keep separate archives so you can grab both of one video.)
+* A link you add yourself ("fresh" item) always downloads again - the archive is never
+  consulted for it. It downloads into a private work folder first and is then moved
+  next to the others under a name that never overwrites anything: "Title.mp4", then
+  "Title (720p).mp4" (a tag from the settings), then "Title (2).mp4", "Title (3).mp4"...
 * .part files are kept (--continue) so an interrupted file resumes mid-way.
 * A polite delay between playlist items avoids YouTube soft-blocks.
   "Auto (smart)" pacing: random 2-4 s for playlists under 25 items, 5-8 s for
@@ -16,6 +20,7 @@ import json
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -80,6 +85,7 @@ class QueueItem:
     helper: str = ""                # site helper used instead of yt-dlp ("" | suno | page)
     from_playlist: bool = False
     playlist_size: int = 0
+    fresh: bool = False             # added by hand: ignore the archive, never overwrite (0.5)
     status: str = QUEUED
     progress: float = 0.0
     detail: str = ""                # speed / eta / note
@@ -91,6 +97,124 @@ class QueueItem:
 
 def archive_path(kind: str) -> Path:
     return config_dir() / ("archive.txt" if kind == "audio" else "archive-video.txt")
+
+
+def forget_history() -> int:
+    """Settings > Forget download history: delete both archives. Returns how many entries went."""
+    n = 0
+    for kind in ("audio", "video"):
+        p = archive_path(kind)
+        try:
+            n += sum(1 for l in p.read_text(encoding="utf-8").splitlines() if l.strip())
+        except OSError:
+            pass
+        p.unlink(missing_ok=True)
+    return n
+
+
+def history_count() -> int:
+    return len(_load_archive("audio")) + len(_load_archive("video"))
+
+
+WORK_PREFIX = ".swale-part-"        # private work folder of a fresh item (inside its output folder)
+PARTIAL_SUFFIXES = (".part", ".ytdl", ".temp")
+
+
+def settings_tag(item: "QueueItem") -> str:
+    """Short tag from the download settings, used when the plain name is taken: '720p', 'MP3 320k'..."""
+    if item.kind == "video":
+        q = item.quality if item.quality in VIDEO_HEIGHTS else "best"
+        tag = "best" if q == "best" else q
+        if item.fps:
+            tag += f" {item.fps}fps"
+        return tag
+    fmt = audio_format_key(item.quality)
+    if fmt == ORIGINAL:
+        return "original"
+    from swale.core.audio import short_label
+    return short_label(fmt)
+
+
+def _is_partial(p: Path) -> bool:
+    n = p.name.lower()
+    return n.endswith(PARTIAL_SUFFIXES) or ".part-frag" in n or n.endswith(".part.tmp")
+
+
+def unique_stem(out: Path, stem: str, exts: list[str], tag: str = "") -> str:
+    """First stem for which none of stem+ext exist in `out`: 'stem', 'stem (tag)', 'stem (2)', ..."""
+    def free(st: str) -> bool:
+        return not any((out / f"{st}{e}").exists() for e in exts)
+    if free(stem):
+        return stem
+    if tag and free(f"{stem} ({tag})"):
+        return f"{stem} ({tag})"
+    n = 2
+    while not free(f"{stem} ({n})"):
+        n += 1
+    return f"{stem} ({n})"
+
+
+def finalize_fresh(work: Path, out: Path, tag: str = "") -> Path | None:
+    """Move a fresh download's files from its work folder into `out` without overwriting
+    anything. Files sharing the main file's name (subtitles, thumbnails) keep matching names.
+    Returns the main file's new path. The work folder is removed afterwards."""
+    files = [f for f in work.iterdir() if f.is_file() and not _is_partial(f)] if work.exists() else []
+    if not files:
+        shutil.rmtree(work, ignore_errors=True)
+        return None
+    main = max(files, key=lambda f: f.stat().st_size)
+    stem = main.stem
+    group = [f for f in files if f.name.startswith(stem)]
+    rest = [f for f in files if f not in group]
+    out.mkdir(parents=True, exist_ok=True)
+    new_stem = unique_stem(out, stem, [f.name[len(stem):] for f in group], tag)
+    result = None
+    for f in group:
+        dest = out / (new_stem + f.name[len(stem):])
+        shutil.move(str(f), str(dest))
+        if f == main:
+            result = dest
+    for f in rest:
+        st = unique_stem(out, f.stem, [f.suffix], tag)
+        shutil.move(str(f), str(out / f"{st}{f.suffix}"))
+    shutil.rmtree(work, ignore_errors=True)
+    return result
+
+
+def item_out_dir(item: "QueueItem") -> Path:
+    out = Path(item.out_dir).expanduser()
+    return out / item.subdir if item.subdir else out
+
+
+def work_dir(item: "QueueItem") -> Path:
+    return item_out_dir(item) / f"{WORK_PREFIX}{item.id}"
+
+
+def delete_partials(item: "QueueItem") -> list[Path]:
+    """Delete an unfinished item's partial download (.part / .ytdl / its work folder).
+    Finished files are never touched."""
+    gone: list[Path] = []
+    if item.status == DONE:
+        return gone
+    w = work_dir(item)
+    if w.exists():
+        shutil.rmtree(w, ignore_errors=True)
+        gone.append(w)
+    if item.filename and not item.fresh:
+        f = Path(item.filename)
+        if not f.is_absolute():
+            f = item_out_dir(item) / f
+        if f.parent.exists():
+            for p in f.parent.glob(glob_escape(f.name) + "*"):
+                if p.is_file() and _is_partial(p):
+                    p.unlink(missing_ok=True)
+                    gone.append(p)
+    return gone
+
+
+def glob_escape(s: str) -> str:
+    import glob
+    return glob.escape(s)
 
 
 def _safe_folder(name: str) -> str:
@@ -139,11 +263,13 @@ def video_selector(height: int | None, fps: str, prefer: str = "") -> str:
 
 
 def build_command(ytdlp: str, item: QueueItem) -> list[str]:
-    out = Path(item.out_dir).expanduser()
-    if item.subdir:
-        out = out / item.subdir
-    cmd = [ytdlp, "--newline", "--continue", "--no-playlist", "--ignore-config",
-           "--download-archive", str(archive_path(item.kind)),
+    out = item_out_dir(item)
+    archive: list[str] = []
+    if item.fresh:
+        out = work_dir(item)          # never skipped, never overwrites: see finalize_fresh()
+    else:
+        archive = ["--download-archive", str(archive_path(item.kind))]
+    cmd = [ytdlp, "--newline", "--continue", "--no-playlist", "--ignore-config", *archive,
            "--retries", "10", "--fragment-retries", "10", "--extractor-retries", "3",
            "--progress-template",
            "download:" + PROGRESS_TAG + "%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
@@ -283,11 +409,11 @@ class QueueManager(QObject):
                 title = site_helpers.get_helper(helper).resolve(url).title
             except Exception:  # noqa: BLE001 - the real error shows when it downloads
                 pass
-            return [QueueItem(url=url, title=title, helper=helper, **base)]
+            return [QueueItem(url=url, title=title, helper=helper, fresh=True, **base)]
         ytdlp = self._resolve()
         # A video opened from a YouTube "Mix" (list=RD...) means "just this video".
         if not ytdlp or re.search(r"[?&]list=(RD|UL)", url):
-            return [QueueItem(url=url, title=url, **base)]
+            return [QueueItem(url=url, title=url, fresh=True, **base)]
         cmd = [ytdlp, "--flat-playlist", "-J", "--ignore-config", "--no-warnings"]
         cmd += cookie_args(base["cookies"])
         cmd += ["--", url]
@@ -297,12 +423,12 @@ class QueueManager(QObject):
         except (OSError, subprocess.SubprocessError, ValueError):
             info = None
         if not info:
-            it = QueueItem(url=url, title=url, **base)
+            it = QueueItem(url=url, title=url, fresh=True, **base)
             if 'r' in locals() and r.stderr:
                 self.log.emit(r.stderr.strip())
             return [it]
-        archive = _load_archive(base["kind"])
         if info.get("_type") == "playlist" or info.get("entries") is not None:
+            archive = _load_archive(base["kind"])      # only playlists resume from the archive
             folder = _safe_folder(info.get("title") or "Playlist")
             out = []
             entries = [e for e in (info.get("entries") or []) if e]
@@ -322,11 +448,9 @@ class QueueManager(QObject):
             self.log.emit(f"Playlist '{info.get('title')}': {len(out)} item(s).")
             return out
         vid, ie = info.get("id", ""), info.get("extractor_key", "")
-        it = QueueItem(url=info.get("webpage_url") or url, title=info.get("title") or url,
-                       video_id=vid, extractor=ie, **base)
-        if vid and f"{ie.lower()} {vid.lower()}" in archive:
-            it.status, it.progress, it.detail = DONE, 100.0, "Already downloaded"
-        return [it]
+        # A single link added by hand always downloads again (new name if the file exists).
+        return [QueueItem(url=info.get("webpage_url") or url, title=info.get("title") or url,
+                          video_id=vid, extractor=ie, fresh=True, **base)]
 
     # ---- controls ------------------------------------------------------
     def start(self) -> None:
@@ -382,6 +506,55 @@ class QueueManager(QObject):
             self.items = [i for i in self.items if i.id not in ids]
         self.save()
         self.changed.emit()
+
+    def pending(self) -> bool:
+        """Anything still downloading, waiting or paused half-way (Clear all asks first)."""
+        with self._lock:
+            return self.running or any(i.status in ACTIVE + (QUEUED, PAUSED) for i in self.items)
+
+    def clear_all(self) -> int:
+        """Empty the whole queue: stop the running download, delete unfinished partial files
+        (.part / work folders) and remove every row. Finished files are never deleted."""
+        self._stop.set()
+        self._kill_proc()
+        w = self._worker
+        if w and w.is_alive() and w is not threading.current_thread():
+            w.join(timeout=10)
+        with self._lock:
+            items, self.items = self.items, []
+        n = 0
+        for it in items:
+            if it.status != DONE:
+                n += len(delete_partials(it))
+        self.save()
+        self.changed.emit()
+        self.message.emit("Queue cleared." + (f" Deleted {n} unfinished download(s)." if n else ""))
+        return n
+
+    def download_again(self, ids: list[str], opts: dict | None = None, autostart: bool = True) -> list[QueueItem]:
+        """Queue finished rows once more (a new row each), with `opts` (the Downloader's current
+        settings) or the row's own. Always downloads; the new file never overwrites the old one."""
+        new: list[QueueItem] = []
+        with self._lock:
+            for src in [i for i in self.items if i.id in ids]:
+                d = asdict(src)
+                for k in ("id", "added", "status", "progress", "detail", "filename", "error"):
+                    d.pop(k, None)
+                if opts:
+                    for k in ("kind", "quality", "container", "fps", "cookies", "subtitles", "auto_subs", "out_dir"):
+                        if k in opts and opts[k] is not None:
+                            d[k] = str(opts[k]) if k in ("quality", "fps") else opts[k]
+                d.update(fresh=True, from_playlist=False)
+                it = QueueItem(**d)
+                new.append(it)
+                self.items.append(it)
+        if new:
+            self.save()
+            self.changed.emit()
+            self.message.emit(f"Downloading {len(new)} item(s) again.")
+            if autostart:
+                self.start()
+        return new
 
     def shutdown(self) -> None:
         if self.running:
@@ -478,7 +651,7 @@ class QueueManager(QObject):
             self.item_updated.emit(item.id)
             self.friendly_error.emit(FriendlyError(**item.error))
             return False
-        out = Path(item.out_dir).expanduser() / item.subdir if item.subdir else Path(item.out_dir).expanduser()
+        out = work_dir(item) if item.fresh else item_out_dir(item)
         out.mkdir(parents=True, exist_ok=True)
         cmd = build_command(ytdlp, item)
         self.log.emit("$ " + " ".join(cmd))
@@ -535,6 +708,16 @@ class QueueManager(QObject):
             self.item_updated.emit(item.id)
             return False
         if rc == 0:
+            if item.fresh:
+                try:
+                    final = finalize_fresh(work_dir(item), item_out_dir(item), settings_tag(item))
+                except OSError as e:
+                    item.status, item.detail = FAILED, f"Couldn't move the file into place: {e}"
+                    self.item_updated.emit(item.id)
+                    return False
+                if final:
+                    item.filename = str(final)
+                self._record(item)
             item.status, item.progress = DONE, 100.0
             item.detail = "Already downloaded" if already else (Path(item.filename).name if item.filename else "Saved")
             self.item_updated.emit(item.id)
@@ -553,8 +736,21 @@ class QueueManager(QObject):
         return False
 
     # ---- native site helpers -----------------------------------------------------------
+    def _record(self, item: QueueItem) -> None:
+        """Note a finished fresh download in the archive, so a later playlist run skips it."""
+        if not (item.video_id and item.extractor):
+            return
+        line = f"{item.extractor.lower()} {item.video_id}"
+        if line.lower() in _load_archive(item.kind):
+            return
+        try:
+            with open(archive_path(item.kind), "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except OSError:
+            pass
+
     def _download_helper(self, item: QueueItem, quiet_fail: bool = False) -> bool:
-        out = Path(item.out_dir).expanduser() / item.subdir if item.subdir else Path(item.out_dir).expanduser()
+        out = work_dir(item) if item.fresh else item_out_dir(item)
         item.status, item.detail, item.error = DOWNLOADING, "Starting...", None
         self._current_id = item.id
         self.item_updated.emit(item.id)
@@ -587,6 +783,13 @@ class QueueManager(QObject):
             self.friendly_error.emit(fe)
             return False
         item.title = info.title or item.title
+        if item.fresh:
+            try:
+                path = finalize_fresh(out, item_out_dir(item), settings_tag(item)) or path
+            except OSError as e:
+                item.status, item.detail = FAILED, f"Couldn't move the file into place: {e}"
+                self.item_updated.emit(item.id)
+                return False
         item.filename = str(path)
         item.status, item.progress, item.detail = DONE, 100.0, path.name
         if info.id:

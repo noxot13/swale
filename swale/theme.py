@@ -47,6 +47,11 @@ QPushButton:disabled {{ color: #5d656e; }}
 QPushButton#primary {{ background: {ACCENT_DARK}; border-color: {ACCENT}; color: #0d1512; font-weight: 600; }}
 QPushButton#primary:hover {{ background: {ACCENT}; }}
 QPushButton#danger {{ background: #5a2a2a; border-color: #8a3a3a; }}
+QPushButton#rowbtn {{ padding: 2px 8px; border-radius: 6px; font-size: 9.5pt; }}
+QPushButton#bigbutton {{ background: {ACCENT_DARK}; border-color: {ACCENT}; color: #0d1512; font-weight: 700;
+    font-size: 13pt; padding: 14px 28px; border-radius: 10px; }}
+QPushButton#bigbutton:hover {{ background: {ACCENT}; }}
+QPushButton#engineOn {{ background: #2a3a33; border-color: {ACCENT}; }}
 QToolButton#collapser {{ border: none; background: transparent; color: {MUTED}; font-weight: 600; padding: 4px 0; }}
 QToolButton#collapser:hover {{ color: {TEXT}; }}
 QRadioButton, QCheckBox {{ spacing: 8px; background: transparent; }}

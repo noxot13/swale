@@ -68,6 +68,21 @@ class SettingsTab(QWidget):
         cl.addLayout(row)
         root.addWidget(c)
 
+        # Download history (playlist resume)
+        c, cl = card()
+        cl.addWidget(QLabel("<b>Download history</b>"))
+        self.history_state = muted("")
+        cl.addWidget(self.history_state)
+        hrow = QHBoxLayout()
+        self.btn_forget = QPushButton("Forget download history")
+        hrow.addWidget(self.btn_forget)
+        hrow.addStretch(1)
+        cl.addLayout(hrow)
+        cl.addWidget(muted("Swale only uses this list to resume playlists (it skips videos a playlist already "
+                           "downloaded). Links you add one by one always download again. Forgetting the "
+                           "history never deletes any files."))
+        root.addWidget(c)
+
         # Updates
         c, cl = card()
         cl.addWidget(QLabel("<b>Updates</b>"))
@@ -149,6 +164,7 @@ class SettingsTab(QWidget):
     def _wire(self) -> None:
         self.btn_sc_create.clicked.connect(self.create_shortcut)
         self.btn_sc_remove.clicked.connect(self.remove_shortcut)
+        self.btn_forget.clicked.connect(lambda: self.forget_history())
         self.btn_app_update.clicked.connect(self.request_update)
         self.yt_src.currentIndexChanged.connect(self._yt_src_changed)
         self.btn_ytdlp.clicked.connect(self.update_ytdlp)
@@ -166,8 +182,34 @@ class SettingsTab(QWidget):
 
     def refresh(self) -> None:
         self.refresh_shortcut()
+        self.refresh_history()
         self.refresh_model()
         self.refresh_ytdlp_label()
+
+    # ---- download history ---------------------------------------------------------
+    def refresh_history(self) -> None:
+        from swale.core.queue_manager import history_count
+        n = history_count()
+        self.history_state.setText(f"{n} download{'s' if n != 1 else ''} remembered for playlist resume."
+                                   if n else "Nothing remembered yet.")
+        self.btn_forget.setEnabled(n > 0)
+
+    def forget_history(self) -> int:
+        """Ask, then delete the playlist-resume history (never any files). Returns entries forgotten."""
+        from swale.core.queue_manager import forget_history, history_count
+        n = history_count()
+        if not n:
+            self.refresh_history()
+            return 0
+        if not self.confirm("Forget download history",
+                            f"Forget the {n} remembered download{'s' if n != 1 else ''}?\n\n"
+                            "Playlists will download every video again next time. "
+                            "No downloaded files are deleted."):
+            return 0
+        gone = forget_history()
+        self.refresh_history()
+        self._msg(f"Download history forgotten ({gone} entr{'ies' if gone != 1 else 'y'}).")
+        return gone
 
     # ---- shortcut -------------------------------------------------------------------
     def refresh_shortcut(self) -> None:
