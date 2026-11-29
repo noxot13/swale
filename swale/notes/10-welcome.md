@@ -14,10 +14,16 @@ Everything in this manual works offline - it's a set of files on your computer, 
 - **Recorder** - records what your computer is playing and saves one tagged file per song, with its cover art.
 - **Converter** - turns audio into other formats, shrinks big videos (phone presets included), upscales small ones, or swaps MKV ↔ MP4 in seconds (uses your GPU when it can: NVIDIA, AMD or Intel, otherwise the CPU).
 - **TTS &amp; Ambience** (optional add-on) - turns scripts into natural offline speech with a background bed.
+- **AI Images** (optional add-on) - makes pictures from a text description on your own computer, using ComfyUI.
 - **Settings** - app-wide options: **Create / Remove desktop shortcut**, **Forget download history**, **Check for updates**, **Update yt-dlp**, **Components &amp; updates** (Swale, yt-dlp, deno, ffmpeg, add-ons) and the Kokoro model folder. Each tab keeps its own save folder on that tab.
 - **Notes** - opens this manual.
 
-## What's new in 0.5.0 {#whats-new}
+## What's new in 0.5.1 {#whats-new}
+
+- **AI Images** (new optional add-on): describe a picture, pick a model, press **Generate**. It uses **ComfyUI**: the one you already have (Swale finds *~/ComfyUI*, Stability Matrix and, on Windows, ComfyUI Desktop) or a separate copy Swale downloads with the right PyTorch for your graphics card. Checkpoints (SDXL, Pony, Illustrious, SD 1.5), Krea 2 / Flux and Anima, LoRAs, presets and a gallery. One **Start / Stop image engine (ComfyUI)** button, and closing Swale always stops it. Models are never downloaded on their own. Install it from the **Add-ons** tab; see [AI Images](#ai-images) once it's installed.
+- **Notes tab:** zoom the quick tips with [[Ctrl]] + mouse wheel or [[Ctrl++]] / [[Ctrl+-]], and [[Ctrl+0]] to reset.
+
+## What was new in 0.5.0 {#whats-new-050}
 
 - **Download again**: a link you add by hand always downloads again - even if you downloaded it before. Every finished row has a **Download again** button (right-click a row for more). Nothing is ever overwritten: a second copy gets a name like *Title (720p).mp4* or *Title (2).mp4*.
 - **Clear all** in the Downloader stops what's running and empties the queue (finished files are never deleted).

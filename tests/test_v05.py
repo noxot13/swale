@@ -130,14 +130,16 @@ def main() -> int:  # noqa: C901
     fake.write_text(FAKE_YTDLP.replace("#!PYTHON", "#!" + sys.executable))
     fake.chmod(0o755)
 
-    @check("version 0.5.0 everywhere (package, pyproject, PKGBUILD, Inno Setup, TTS add-on, README, changelog)")
+    NX = ".".join(V.split(".")[:2] + [str(int(V.split(".")[2]) + 1)])     # "the next version" for update tests
+
+    @check("version 0.5.x everywhere (package, pyproject, PKGBUILD, Inno Setup, README, changelog; TTS add-on 0.5.0)")
     def _():
-        assert V == "0.5.0"
+        assert V.startswith("0.5.")
         assert f'version = "{V}"' in (ROOT / "pyproject.toml").read_text()
         assert f"pkgver={V}" in (ROOT / "packaging/aur/PKGBUILD").read_text()
         assert f'#define AppVersion "{V}"' in (ROOT / "packaging/swale.iss").read_text()
         man = json.loads((ROOT / "swale/addons/official/tts/addon.json").read_text())
-        assert man["version"] == V and man["min_swale"] == V
+        assert man["version"] == "0.5.0" and man["min_swale"] == "0.5.0"      # TTS add-on unchanged in 0.5.1
         assert f"Version {V}" in (ROOT / "README.md").read_text()
         assert f"## {V}" in (ROOT / "CHANGELOG.md").read_text()
         return V
@@ -409,51 +411,51 @@ def main() -> int:  # noqa: C901
         src = TMP / "core-src" / "swale"
         shutil.copytree(ROOT / "swale", src, ignore=shutil.ignore_patterns("__pycache__"))
         init = src / "__init__.py"
-        init.write_text(init.read_text().replace(f'__version__ = "{V}"', '__version__ = "0.5.1"'))
-        z = cu.build_package(src, TMP, "0.5.1", swale.RUNTIME, 1700000000)
-        assert z.name == f"swale-core-0.5.1-rt{swale.RUNTIME}.zip" and cu.inspect_package(z)["version"] == "0.5.1"
-        assert cu.build_package(src, TMP / "again", "0.5.1", swale.RUNTIME, 1700000000).read_bytes() == \
+        init.write_text(init.read_text().replace(f'__version__ = "{V}"', f'__version__ = "{NX}"'))
+        z = cu.build_package(src, TMP, NX, swale.RUNTIME, 1700000000)
+        assert z.name == f"swale-core-{NX}-rt{swale.RUNTIME}.zip" and cu.inspect_package(z)["version"] == NX
+        assert cu.build_package(src, TMP / "again", NX, swale.RUNTIME, 1700000000).read_bytes() == \
             z.read_bytes() if (TMP / "again").mkdir() is None else True      # reproducible
-        assert cu.find_core_asset([{"name": z.name}], "0.5.1") and not cu.find_core_asset(
-            [{"name": "swale-core-0.5.1-rt99.zip"}], "0.5.1")
+        assert cu.find_core_asset([{"name": z.name}], NX) and not cu.find_core_asset(
+            [{"name": f"swale-core-{NX}-rt99.zip"}], NX)
         # wrong runtime is refused
         bad = TMP / "bad.zip"
         with zipfile.ZipFile(z) as a, zipfile.ZipFile(bad, "w") as b:
             for n in a.namelist():
                 data = a.read(n)
                 if n == "core.json":
-                    data = json.dumps({"version": "0.5.1", "runtime": 99}).encode()
+                    data = json.dumps({"version": NX, "runtime": 99}).encode()
                 b.writestr(n, data)
         try:
             cu.install_package(bad, m="appimage")
             raise AssertionError("runtime mismatch accepted")
         except cu.CoreUpdateError as e:
             assert "full download" in str(e)
-        assert cu.install_package(z, m="appimage") == "0.5.1"
-        assert cu.installed_version("appimage") == "0.5.1"
+        assert cu.install_package(z, m="appimage") == NX
+        assert cu.installed_version("appimage") == NX
         env = dict(os.environ, APPIMAGE=str(TMP / "Swale.AppImage"), PYTHONPATH=str(ROOT))
         code = "import swale; print(swale.__version__, swale.BUNDLED_VERSION, bool(swale.CORE_OVERLAY), " \
                "swale.CORE_UPDATE_FAILED or '-'); import swale.app"
         quick = [subprocess.run([sys.executable, "-c", code, "--version"], capture_output=True, text=True,
                                 env=env, cwd=str(TMP)).stdout.strip() for _n in range(3)]
-        assert set(quick) == {"0.5.1 0.5.0 True -"}, quick            # --version / --check never count
+        assert set(quick) == {f"{NX} {V} True -"}, quick            # --version / --check never count
         assert json.loads((cu.core_root("appimage") / "state.json").read_text()).get("starts", 0) == 0
         outs = [subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env,
                                cwd=str(TMP)).stdout.strip() for _n in range(3)]
-        assert outs[0] == "0.5.1 0.5.0 True -" and outs[1] == outs[0], outs
-        assert outs[2] == "0.5.0 0.5.0 False 0.5.1", outs                 # third start: back to bundled
+        assert outs[0] == f"{NX} {V} True -" and outs[1] == outs[0], outs
+        assert outs[2] == f"{V} {V} False {NX}", outs                 # third start: back to bundled
         # a core that confirms a good start keeps being used
-        assert cu.install_package(z, m="appimage") == "0.5.1"
+        assert cu.install_package(z, m="appimage") == NX
         st = json.loads((cu.core_root("appimage") / "state.json").read_text())
         st["status"] = "good"
         (cu.core_root("appimage") / "state.json").write_text(json.dumps(st))
         outs = [subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env,
                                cwd=str(TMP)).stdout.strip() for _n in range(3)]
-        assert set(outs) == {"0.5.1 0.5.0 True -"}, outs
+        assert set(outs) == {f"{NX} {V} True -"}, outs
         # AUR / source installs never use an overlay
         env.pop("APPIMAGE")
         r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, cwd=str(TMP))
-        assert r.stdout.strip() == "0.5.0 0.5.0 False -", r.stdout
+        assert r.stdout.strip() == f"{V} {V} False -", r.stdout
         msg = cu.rollback("appimage")             # same version reinstalled -> no backup -> bundled
         assert cu.installed_version("appimage") is None and "bundled" in msg, msg
         return f"{z.stat().st_size / 1e6:.2f} MB package; overlay used, bad core skipped, rollback ok"
@@ -708,15 +710,20 @@ def main() -> int:  # noqa: C901
         assert "QWebEngine" not in "".join(p.read_text() for p in (ROOT / "swale").rglob("*.py"))
         return opened[0].toLocalFile()
 
-    @check("update packages: swale-core + swale-addon-tts zips build and validate")
+    @check("update packages: swale-core + swale-addon-tts + swale-addon-images zips build and validate")
     def _():
         o = TMP / "pkgs"
         r = subprocess.run([sys.executable, str(ROOT / "packaging/make-update-packages.py"), str(o)],
                            capture_output=True, text=True, env=dict(os.environ, SOURCE_DATE_EPOCH="1700000000"))
         assert r.returncode == 0, r.stderr[-1500:]
         names = sorted(p.name for p in o.iterdir())
-        assert names == [f"swale-addon-tts-{V}.zip", f"swale-core-{V}-rt{swale.RUNTIME}.zip"], names
-        with zipfile.ZipFile(o / f"swale-addon-tts-{V}.zip") as z:
+        tv = json.loads((ROOT / "swale/addons/official/tts/addon.json").read_text())["version"]
+        iv = json.loads((ROOT / "swale/addons/official/images/addon.json").read_text())["version"]
+        assert names == [f"swale-addon-images-{iv}.zip", f"swale-addon-tts-{tv}.zip",
+                         f"swale-core-{V}-rt{swale.RUNTIME}.zip"], names
+        with zipfile.ZipFile(o / f"swale-addon-images-{iv}.zip") as z:
+            assert "images/notes/30-ai-images-models.md" in z.namelist() and "images/addon.json" in z.namelist()
+        with zipfile.ZipFile(o / f"swale-addon-tts-{tv}.zip") as z:
             assert "tts/notes/10-tts.md" in z.namelist() and "tts/addon.json" in z.namelist()
         with zipfile.ZipFile(o / f"swale-core-{V}-rt{swale.RUNTIME}.zip") as z:
             assert "swale/notes/30-recorder.md" in z.namelist()

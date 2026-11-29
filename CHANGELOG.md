@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.1 — 29 November 2026
+
+### AI Images (new optional add-on, 0.5.1)
+- A new **AI Images** tab in Swale's look: model type, model files, LoRAs (up to 4), prompt and negative prompt, size presets, steps, CFG, sampler, scheduler, seed (random or fixed, **Use last seed**), batch size and runs. Every setting has a one-line explanation. Presets, its own save folder, and a results gallery (open, open folder, **Use these settings again**, copy seed).
+- **Model types** with sensible starting settings each, remembered separately: **Checkpoint** (SDXL / Pony / Illustrious / SD 1.5; VAE override, CLIP skip), **Diffusion model** (Krea 2: qwen3vl_4b text encoder `krea2` + qwen_image_vae; Flux: clip_l + t5xxl + FluxGuidance) and **Anima** (UNETLoader + qwen_3_06b_base via CLIPLoader `stable_diffusion` + qwen_image_vae, no CLIP skip).
+- Swale reads model file headers and **spots the wrong model type** (for example an Anima or model-only file under Checkpoint), then offers **Switch to Anima / Diffusion model**. ComfyUI errors get plain-language tips.
+- **Missing files** (for example Anima's text encoder) are named with their purpose, size, exact folder and download link. **Models are never downloaded automatically**: *Download it for me* only runs when you press it and confirm.
+- Runs on **ComfyUI** through its HTTP + websocket API (progress bar, **Cancel**). **Install** in the Add-ons tab finds an existing ComfyUI (*~/ComfyUI*, Stability Matrix incl. portable and custom library folders, Windows: *C:\ComfyUI*, ComfyUI portable, **ComfyUI Desktop**). You can also browse to a folder, or let Swale download a separate ComfyUI with the right PyTorch build (NVIDIA CUDA 13.0 / 12.6, AMD ROCm 7.2 on Linux, Intel XPU, CPU; AMD on Windows gets a clear note). PyTorch and ComfyUI are never part of Swale itself. Advanced: extra models folder (ComfyUI or Stability Matrix layout), port, extra launch options.
+- One **Start image engine (ComfyUI)** / **Stop image engine (ComfyUI)** button with a status line (**Starting… / Running · graphics memory in use … / Stopped**). **Generate** starts it when needed, and the button shows that. **The ComfyUI Swale started always stops when Swale closes**, even if Swale crashes or is killed (Linux: kernel parent-death signal; Windows: a job object), and a leftover from an earlier crash is cleaned up at the next start. A ComfyUI you started yourself is offered for use and **never stopped**.
+- Add-on updates (`swale-addon-images-<ver>.zip`) are checked like TTS: a backup is kept, then the engine is started and checked for every node the tab needs (plus a tiny 64×64 test picture if a checkpoint is set up). If the check fails, Swale rolls back automatically.
+- Its own manual pages: what it is, installing, models and where files go, every setting, troubleshooting.
+
+### Core
+- **Notes tab:** the quick tips zoom with **Ctrl + mouse wheel**, **Ctrl + / Ctrl -**, and **Ctrl 0** to reset (remembered).
+- Add-ons can ask questions before installing (used by AI Images' "which ComfyUI?" window) and can explain what Remove keeps. Add-ons without Python packages no longer show an empty runtime component.
+
 ## 0.5.0 — 29 November 2026
 
 ### Downloader: downloading again

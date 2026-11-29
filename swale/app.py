@@ -30,7 +30,7 @@ from swale.ui.recorder_tab import RecorderTab
 from swale.ui.settings_tab import SettingsTab
 
 SIDEBAR_GLYPHS = {"Downloader": "⤓", "Recorder": "●", "Converter": "⇄", "TTS & Ambience": "✎",
-                  "Add-ons": "✚", "Settings": "⚙", "Notes": "ℹ"}
+                  "AI Images": "✦", "Add-ons": "✚", "Settings": "⚙", "Notes": "ℹ"}
 
 
 def app_icon() -> QIcon:
@@ -386,7 +386,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog=APP_ID, description="Swale media toolkit")
     ap.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
     ap.add_argument("--check", action="store_true", help="print detected tools and exit")
-    ap.add_argument("--tab", help="open on a tab (Downloader, Recorder, Converter, TTS & Ambience, Add-ons, Settings, Notes)")
+    ap.add_argument("--tab", help="open on a tab (Downloader, Recorder, Converter, TTS & Ambience, AI Images, Add-ons, Settings, Notes)")
     ap.add_argument("--create-desktop-shortcut", action="store_true", help="create the desktop shortcut and exit")
     args, qt_args = ap.parse_known_args(argv if argv is not None else sys.argv[1:])
     if sys.platform == "win32":

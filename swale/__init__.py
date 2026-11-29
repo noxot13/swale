@@ -1,5 +1,5 @@
 """Swale - a calm little media toolkit (download, record, convert)."""
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 APP_NAME = "Swale"
 APP_ID = "swale"
 # GitHub "owner/repo" used for update checks. Override with SWALE_GITHUB_REPO if needed.

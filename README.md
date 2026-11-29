@@ -2,7 +2,7 @@
 
 A calm, dark media toolkit for Linux and Windows. Download audio and video, record what's playing, convert and resize files, and optionally make layered text-to-speech tracks.
 
-**Version 0.5.0** · [GitHub](https://github.com/noxot13/swale) · License: [MIT](LICENSE)
+**Version 0.5.1** · [GitHub](https://github.com/noxot13/swale) · License: [MIT](LICENSE)
 
 ## Features
 
@@ -17,23 +17,23 @@ Default folders: `<Music>/Swale`, `<Music>/Swale/Recordings`, `<Music>/Swale/Con
 
 ## Install
 
-Downloads and checksums (`SHA256SUMS`) are on the [v0.5.0 release](https://github.com/noxot13/swale/releases/tag/v0.5.0).
+Downloads and checksums (`SHA256SUMS`) are on the [v0.5.1 release](https://github.com/noxot13/swale/releases/tag/v0.5.1).
 
 ### Windows 10 / 11 (x86_64)
 
 Download the installer from [Releases](https://github.com/noxot13/swale/releases). (Since 0.5.0 there is no portable zip.)
 
-- **Installer** (`Swale-0.5.0-windows-x86_64-setup.exe`) — run it, then choose "Install for me only" (no admin, `%LOCALAPPDATA%\Programs\Swale`) or "Install for all users" (`C:\Program Files\Swale`). Settings always stay per user (`%APPDATA%\swale`, `%LOCALAPPDATA%\swale`). The installer's "Desktop shortcut" box is the only shortcut offer (updates keep your choice). `Swale-debug.bat` in Swale's folder opens Swale with a console for troubleshooting.
+- **Installer** (`Swale-0.5.1-windows-x86_64-setup.exe`) — run it, then choose "Install for me only" (no admin, `%LOCALAPPDATA%\Programs\Swale`) or "Install for all users" (`C:\Program Files\Swale`). Settings always stay per user (`%APPDATA%\swale`, `%LOCALAPPDATA%\swale`). The installer's "Desktop shortcut" box is the only shortcut offer (updates keep your choice). `Swale-debug.bat` in Swale's folder opens Swale with a console for troubleshooting.
 
 Windows SmartScreen may warn the first time ("Windows protected your PC") because this build isn't code-signed: click **More info**, then **Run anyway**. Recording uses WASAPI loopback; track names come from the Windows Media Session.
 
 ### AppImage (any recent x86_64 Linux)
 
-Ubuntu / Pop!_OS 22.04+, Debian 12+, Fedora, Arch, and other systems with glibc 2.35 or newer. Download `Swale-0.5.0-x86_64.AppImage` from [Releases](https://github.com/noxot13/swale/releases), mark it executable, and run it:
+Ubuntu / Pop!_OS 22.04+, Debian 12+, Fedora, Arch, and other systems with glibc 2.35 or newer. Download `Swale-0.5.1-x86_64.AppImage` from [Releases](https://github.com/noxot13/swale/releases), mark it executable, and run it:
 
 ```sh
-chmod +x Swale-0.5.0-x86_64.AppImage
-./Swale-0.5.0-x86_64.AppImage
+chmod +x Swale-0.5.1-x86_64.AppImage
+./Swale-0.5.1-x86_64.AppImage
 ```
 
 Needs FUSE (install `libfuse2` on Ubuntu/Debian, `fuse2` on Arch, or `fuse` on Fedora if it fails to start). The AppImage bundles a portable Python and a trimmed PySide6. ffmpeg, yt-dlp and deno can come from your system packages or from Settings → Components & updates (yt-dlp also from Settings → Update yt-dlp). On first run it registers a "Swale (AppImage)" launcher entry (kept in sync if the file moves) and carries its own playerctl. Optional add-ons such as TTS & Ambience install on demand with the AppImage's own pip into `~/.local/share/swale/addons/`.
@@ -47,7 +47,7 @@ yay -S swale
 # or: paru -S swale
 ```
 
-Until then, download `PKGBUILD` and `swale-0.5.0.tar.gz` from the [v0.5.0 release](https://github.com/noxot13/swale/releases/tag/v0.5.0) into the same folder, then:
+Until then, download `PKGBUILD` and `swale-0.5.1.tar.gz` from the [v0.5.1 release](https://github.com/noxot13/swale/releases/tag/v0.5.1) into the same folder, then:
 
 ```sh
 makepkg -si
@@ -61,6 +61,12 @@ Not required for download, record or convert. It ships with Swale: open the **Ad
 
 Updates come through **Settings → Components & updates**. The `swale-addon-tts-<ver>.zip` on [Releases](https://github.com/noxot13/swale/releases) is only for updating the add-on offline: **Add-ons → Install add-on package…** and choose the zip.
 
+### AI Images (optional add-on)
+
+Makes pictures from a text description on your own computer, using [ComfyUI](https://github.com/comfyanonymous/ComfyUI). Open the **Add-ons** tab and click **Install** on AI Images. Swale looks for a ComfyUI you already have: `~/ComfyUI`, Stability Matrix (including portable and custom library folders), and on Windows also `C:\ComfyUI`, the portable build and ComfyUI Desktop. You can also browse to one, or let Swale download a separate ComfyUI with the right PyTorch build for your graphics card (NVIDIA CUDA, AMD ROCm on Linux, Intel XPU, or CPU; about 2–6 GB). PyTorch and ComfyUI are never part of Swale itself, and **models are never downloaded automatically**: if a model type needs a file you don't have, the tab names it, links to it and shows the folder it goes in.
+
+The tab covers checkpoints (SDXL / Pony / Illustrious / SD 1.5, with VAE override and CLIP skip), Krea 2 / Flux and Anima, plus LoRAs, presets and a gallery. It has one **Start / Stop image engine (ComfyUI)** button, and closing Swale always stops the ComfyUI it started. It never stops one you started yourself. Offline updates: `swale-addon-images-<ver>.zip` with **Install add-on package…**.
+
 ### From source
 
 Requirements: Python 3.10+, PySide6, ffmpeg, yt-dlp (or let Swale download its own), deno. Optional: playerctl, pip (for add-ons).
@@ -72,7 +78,7 @@ cd swale
 swale --check                     # list detected tools
 ```
 
-You can also extract `swale-0.5.0.tar.gz` from the release and run `./install.sh` from that folder.
+You can also extract `swale-0.5.1.tar.gz` from the release and run `./install.sh` from that folder.
 
 ## Updating
 
@@ -142,7 +148,7 @@ swale/core/                   queue_manager, error_parser, updater (yt-dlp), app
 swale/ui/                     one module per tab (including Notes) + update dialog + engine_toggle
 swale/notes/                  the manual: one Markdown file per topic
 swale/addons/loader.py        SwaleAddon base class + custom add-on discovery
-swale/addons/official/        official add-ons (tts = TTS & Ambience)
+swale/addons/official/        official add-ons (tts = TTS & Ambience, images = AI Images)
 packaging/                    swale.desktop, aur/ (PKGBUILD, make-aur-bundle.sh),
                               appimage/ (build-appimage.sh, AppRun, AppStream metadata),
                               windows/ (build-windows.sh, installer.nsi, launcher.c)
