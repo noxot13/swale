@@ -17,7 +17,8 @@ a = Analysis(
     datas=[(os.path.join(here, "swale", "assets"), "swale/assets")],
     hiddenimports=["swale.platform.linux", "swale.platform.windows", "swale.platform.shortcuts",
                    "swale.addons.official.tts", "swale.addons.official.tts.widget",
-                   "swale.addons.official.tts.engine"],
+                   "swale.addons.official.tts.engine", "swale.addons.official.images",
+                   "swale.addons.official.images.widget", "swale.addons.official.images.engine"],
     excludes=["tkinter"],
     cipher=block_cipher,
 )
