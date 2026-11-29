@@ -7,7 +7,10 @@
 ; * "Install for all users" -> C:\Program Files\Swale, asks for administrator rights
 ;                             (the installer restarts itself elevated), shared Start menu
 ;                             shortcut, uninstall entry in HKLM.
-; * Optional Desktop shortcut.
+; * Optional Desktop shortcut - exactly one: on an upgrade the checkbox starts out the way
+;   things are now (ticked only if a Swale shortcut is already on the Desktop), and a
+;   duplicate on the other Desktop (yours vs. the shared one) is removed. Swale itself
+;   no longer offers a second shortcut on its first start (0.5).
 ; Settings, downloads and add-ons are per Windows user (%APPDATA%\swale,
 ; %LOCALAPPDATA%\swale, Music / Videos) and are never touched by the (un)installer.
 ; Silent: Swale-...-setup.exe /S [/ALLUSERS | /CURRENTUSER] [/DESKTOP] [/D=C:\path]
@@ -58,6 +61,7 @@ VIAddVersionKey "CompanyName" "${APPNAME}"
 !define MUI_FINISHPAGE_RUN_NOTCHECKED
 
 Var AllUsers        ; 1 = all users (Program Files), 0 = just me
+Var Upgrade         ; 1 = an earlier Swale is installed (keep its Desktop shortcut choice)
 Var WantDesktop         ; 1 = create a Desktop shortcut
 Var ModeFixed       ; 1 = mode given on the command line / after elevation: skip the page
 Var RbMe
@@ -96,6 +100,25 @@ Function .onInit
   StrCpy $AllUsers 0
   StrCpy $WantDesktop 1
   StrCpy $ModeFixed 0
+  StrCpy $Upgrade 0
+  ; Upgrade: start the Desktop checkbox the way it is now, so updating never adds a
+  ; shortcut someone deleted (and never adds a second one).
+  ReadRegStr $R2 HKCU "${UNINSTKEY}" "InstallLocation"
+  ReadRegStr $R3 HKLM "${UNINSTKEY}" "InstallLocation"
+  ${If} $R2 != ""
+  ${OrIf} $R3 != ""
+    StrCpy $Upgrade 1
+    StrCpy $WantDesktop 0
+    SetShellVarContext current
+    ${If} ${FileExists} "$DESKTOP\Swale.lnk"
+      StrCpy $WantDesktop 1
+    ${EndIf}
+    SetShellVarContext all
+    ${If} ${FileExists} "$DESKTOP\Swale.lnk"
+      StrCpy $WantDesktop 1
+    ${EndIf}
+    SetShellVarContext current
+  ${EndIf}
   ${GetParameters} $R0
   ClearErrors
   ${GetOptions} $R0 "/ALLUSERS" $R1
@@ -236,7 +259,24 @@ Section "Swale" SecMain
 
   CreateShortcut "$SMPROGRAMS\Swale.lnk" "$INSTDIR\Swale.exe" "" "$INSTDIR\swale.ico" 0 SW_SHOWNORMAL "" "Swale media toolkit"
   ${If} $WantDesktop == 1
-    CreateShortcut "$DESKTOP\Swale.lnk" "$INSTDIR\Swale.exe" "" "$INSTDIR\swale.ico" 0 SW_SHOWNORMAL "" "Swale media toolkit"
+    ; exactly one Desktop shortcut: drop a copy on the other Desktop first (e.g. one an older
+    ; Swale made on your own Desktop, when this is an all-users install)
+    ${If} $AllUsers == 1
+      SetShellVarContext current
+      Delete "$DESKTOP\Swale.lnk"
+      SetShellVarContext all
+      CreateShortcut "$DESKTOP\Swale.lnk" "$INSTDIR\Swale.exe" "" "$INSTDIR\swale.ico" 0 SW_SHOWNORMAL "" "Swale media toolkit"
+    ${Else}
+      SetShellVarContext all
+      StrCpy $9 "$DESKTOP\Swale.lnk"
+      SetShellVarContext current
+      ${If} ${FileExists} "$9"
+        Delete "$9"             ; an older all-users shortcut (needs admin rights - may stay)
+      ${EndIf}
+      ${IfNot} ${FileExists} "$9"
+        CreateShortcut "$DESKTOP\Swale.lnk" "$INSTDIR\Swale.exe" "" "$INSTDIR\swale.ico" 0 SW_SHOWNORMAL "" "Swale media toolkit"
+      ${EndIf}
+    ${EndIf}
   ${EndIf}
 
   ${If} $AllUsers == 1

@@ -95,7 +95,9 @@ class MainWindow(QMainWindow):
         self.addon_errors: list[str] = []
         self._load_third_party()
         self.settings_tab = SettingsTab(self.s, self.status)
-        self.notes = NotesTab(self.s, self.status)
+        # the manual includes pages from installed official add-ons and third-party add-ons
+        self.notes = NotesTab(self.s, self.status,
+                              addons=lambda: [*self.addons_tab.addons, *self.addons])
         self.add_tab(self.addons_tab, self.addons_tab.title)
         self.add_tab(self.settings_tab, self.settings_tab.title)
         self.add_tab(self.notes, self.notes.title)
@@ -117,9 +119,12 @@ class MainWindow(QMainWindow):
 
         self._tools_ready.connect(self._on_tools)
         threading.Thread(target=self._detect_tools, daemon=True).start()
-        if first_run_prompts and not os.environ.get("SWALE_NO_FIRST_RUN"):
+        # Windows: the installer's own "Desktop shortcut" checkbox is the only offer (0.5) -
+        # asking again here made a second shortcut.
+        if first_run_prompts and not os.environ.get("SWALE_NO_FIRST_RUN") and sys.platform != "win32":
             QTimer.singleShot(900, self.maybe_prompt_shortcut)
         self.sync_appimage_launcher()
+        self._core_housekeeping()
 
     # ---- sidebar --------------------------------------------------------------
     def _build_sidebar(self) -> QWidget:
@@ -268,6 +273,23 @@ class MainWindow(QMainWindow):
         self.shortcut_box = box
         box.open()  # window-modal sheet, doesn't block the app
 
+    def _core_housekeeping(self) -> None:
+        """Small core updates: confirm this start worked, tidy up, report a skipped update."""
+        try:   # backups of add-on / Kokoro updates that have worked for a while
+            from swale.core.components import prune_proven_backups
+            threading.Thread(target=prune_proven_backups, daemon=True).start()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            from swale.core import core_update
+            note = core_update.housekeeping()
+            if core_update.running_overlay():
+                QTimer.singleShot(core_update.GOOD_AFTER_SEC * 1000, core_update.mark_good)
+        except Exception:  # noqa: BLE001 - never block start-up
+            return
+        if note:
+            QTimer.singleShot(1500, lambda: self.status.showMessage(note, 20000))
+
     def sync_appimage_launcher(self):
         """AppImage: keep 'Swale (AppImage)' in the app launcher, with the current path."""
         if not os.environ.get("APPIMAGE"):
@@ -330,7 +352,7 @@ class MainWindow(QMainWindow):
                     fn()
                 except Exception:  # noqa: BLE001
                     pass
-        for a in self.addons:
+        for a in [*self.official_tabs.values(), *self.addons]:   # e.g. TTS: unload Kokoro
             try:
                 a.on_close()
             except Exception:  # noqa: BLE001

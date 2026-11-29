@@ -106,8 +106,20 @@ def shortcut_path(desktop: Path | None = None) -> Path:
     return desktop / (f"{APP_NAME}.lnk" if sys.platform == "win32" else f"{APP_ID}.desktop")
 
 
+def public_shortcut_path() -> Path | None:
+    """Windows: the all-users Desktop shortcut the installer makes for an "all users" install."""
+    if sys.platform != "win32":
+        return None
+    import os
+    pub = os.environ.get("PUBLIC")
+    return Path(pub) / "Desktop" / f"{APP_NAME}.lnk" if pub else None
+
+
 def shortcut_exists(desktop: Path | None = None) -> bool:
-    return shortcut_path(desktop).exists()
+    if shortcut_path(desktop).exists():
+        return True
+    pub = public_shortcut_path() if desktop is None else None
+    return bool(pub and pub.exists())
 
 
 def create_desktop_shortcut(desktop: Path | None = None) -> Path:

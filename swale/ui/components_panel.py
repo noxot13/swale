@@ -9,7 +9,8 @@ from __future__ import annotations
 import threading
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QProgressBar, QPushButton,
+from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QMessageBox, QProgressBar,
+                               QPushButton,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from swale.core import components as comp
@@ -28,6 +29,10 @@ class ComponentsPanel(QWidget):
         super().__init__(parent)
         self.components = components if components is not None else comp.all_components()
         self.synchronous = synchronous     # tests: run work on the calling thread
+        self.alerts: list[str] = []
+        # pop-up when an update failed its test and was rolled back (tests swap this out)
+        self.alert = lambda text: QMessageBox.warning(self, "Update rolled back", text +
+                                                      "\n\nYou're still on the version that worked.")
         self.results: dict[str, comp.CheckResult] = {}
         self.currents: dict[str, tuple] = {}
         self.busy = False
@@ -182,6 +187,8 @@ class ComponentsPanel(QWidget):
                     self._sig.emit("changed", i)
                 except Exception as e:  # noqa: BLE001
                     msgs.append(str(e))
+                    if "rolled back" in str(e) or "removed it again" in str(e):
+                        self._sig.emit("alert", str(e))      # tell the user, not just a status line
                     self._sig.emit("changed", i)
             self._sig.emit("done", "\n".join(msgs))
         self._run(work)
@@ -218,6 +225,10 @@ class ComponentsPanel(QWidget):
             self.info.setText(payload)
         elif kind == "changed":
             self.changed.emit(payload)
+        elif kind == "alert":
+            self.alerts.append(payload)
+            if self.alert:
+                self.alert(payload)
         elif kind == "done":
             self.busy = False
             self.progress.hide()

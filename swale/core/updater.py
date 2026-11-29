@@ -98,10 +98,9 @@ def resolve_ytdlp(source: str = "auto") -> YtdlpChoice:
 
 
 def _get_json(url: str, timeout: float = 15) -> dict:
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT,
-                                               "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read().decode())
+    from swale.core import netcache
+    return netcache.get_json(url, {"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"},
+                             timeout=timeout)
 
 
 def latest_ytdlp_release() -> tuple[str, str]:

@@ -2,9 +2,13 @@
 
 * aur      -> show `paru -Syu swale` / `yay -Syu swale` and run it in a terminal
               (the terminal asks for the password, never Swale).
-* appimage -> download the new .AppImage next to the old one, verify, swap, restart.
-* windows  -> download the installer (or zip) and launch it.
+* appimage -> a small core update (swale-core-<ver>-rt<N>.zip, just Swale's code) when the
+              release has one for this bundle, else download the new .AppImage next to the
+              old one, verify, swap, restart.
+* windows  -> the same small core update when possible, else download the setup .exe and run it.
 * source   -> point at the release page / `git pull`.
+Checks go through swale.core.netcache: answers are reused for 15 minutes and GitHub's rate
+limit is respected, so pressing Check repeatedly never hammers GitHub.
 """
 from __future__ import annotations
 
@@ -111,13 +115,17 @@ class UpdateInfo:
     method: str = field(default_factory=install_method)
     assets: list[dict] = field(default_factory=list)
     body: str = ""
+    core_asset: dict | None = None     # small core update for this bundle (AppImage / Windows)
+
+    @property
+    def core_size(self) -> int:
+        return int((self.core_asset or {}).get("size") or 0)
 
 
 def _get_json(url: str, timeout: float = 15) -> dict:
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT,
-                                               "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read().decode())
+    from swale.core import netcache
+    return netcache.get_json(url, {"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"},
+                             timeout=timeout)
 
 
 def check_for_update(repo: str | None = None, fetch=_get_json) -> UpdateInfo:
@@ -133,6 +141,9 @@ def check_for_update(repo: str | None = None, fetch=_get_json) -> UpdateInfo:
                                              f"You're on version {__version__}.")
         return UpdateInfo("error", f"GitHub answered with an error ({e.code}). Try again later.")
     except (OSError, ValueError) as e:
+        from swale.core.netcache import CoolingDown
+        if isinstance(e, CoolingDown):
+            return UpdateInfo("error", f"GitHub asked Swale to slow down. {str(e).split(' - ')[-1].capitalize()}.")
         return UpdateInfo("error", f"Couldn't reach GitHub ({e}). Check your connection and try again.")
     tag = (data.get("tag_name") or "").lstrip("vV")
     if not tag:
@@ -142,7 +153,31 @@ def check_for_update(repo: str | None = None, fetch=_get_json) -> UpdateInfo:
     if is_newer(tag, __version__):
         info.status = "update"
         info.message = f"Swale {tag} is available (you have {__version__})."
+        if info.method in ("appimage", "windows"):
+            from swale.core import core_update
+            if core_update.supported():
+                info.core_asset = core_update.find_core_asset(info.assets, tag)
     return info
+
+
+def update_core(info: UpdateInfo, progress=None) -> str:
+    """Download, verify and install the small core update. Takes effect after a restart."""
+    from swale.core import core_update
+    a = info.core_asset
+    if not a:
+        raise RuntimeError("This release has no small update for your Swale - use the full download.")
+    with tempfile.TemporaryDirectory(prefix="swale-core-") as td:
+        dest = Path(td) / a["name"]
+        _download(a["browser_download_url"], dest, progress)
+        size = a.get("size")
+        if size and dest.stat().st_size != size:
+            raise RuntimeError("Download was incomplete - please try again.")
+        want = _expected_sha(info.assets, a["name"])
+        if not want:
+            raise RuntimeError("The release has no checksum for the core update - use the full download.")
+        if _sha256(dest) != want:
+            raise RuntimeError("Checksum mismatch - the update was not installed.")
+        return core_update.install_package(dest, expect_version=info.latest)
 
 
 # ---- downloads -----------------------------------------------------------
@@ -196,12 +231,15 @@ def pick_asset(assets: list[dict], method: str) -> dict | None:
             if arch_alias in a["name"]:
                 return a
         return cands[0] if cands else None
-    if method == "windows":
-        for suffix in (".exe", ".msi", ".zip"):
+    if method == "windows":            # the setup .exe (0.5 has no portable zip any more)
+        for suffix in (".exe", ".msi"):
             for a in assets:
                 n = a.get("name", "").lower()
-                if n.endswith(suffix) and (suffix != ".zip" or "win" in n):
+                if n.endswith(suffix) and "win" in n:
                     return a
+        for a in assets:
+            if a.get("name", "").lower().endswith(".exe"):
+                return a
     return None
 
 

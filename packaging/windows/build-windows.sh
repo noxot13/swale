@@ -2,8 +2,9 @@
 # Build the Windows x86_64 packages of Swale on Linux (no Wine needed):
 #
 #   packaging/windows/build-windows.sh [outdir]          (default: the folder above the repo)
-#     -> Swale-<ver>-windows-x86_64-portable.zip   (unzip anywhere, run Swale.exe)
 #     -> Swale-<ver>-windows-x86_64-setup.exe      (NSIS: "for me only" or "all users")
+#   (no portable zip since 0.5 - the setup .exe covers everyone, and the in-app updater uses it;
+#    PORTABLE_ZIP=1 still builds one for testing)
 #
 # Everything is pinned and checksum-verified:
 #   * CPython 3.14 for Windows (python-build-standalone) + pinned win_amd64 wheels
@@ -150,9 +151,12 @@ rm -rf "$L"
 
 find "$STAGE" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 
-ZIP="$OUTDIR/Swale-$VERSION-windows-x86_64-portable.zip"
 SETUP="$OUTDIR/Swale-$VERSION-windows-x86_64-setup.exe"
-echo "Portable zip"
+ZIP=""
+rm -f "$OUTDIR/Swale-$VERSION-windows-x86_64-portable.zip"
+if [ "${PORTABLE_ZIP:-0}" = 1 ]; then
+ZIP="$OUTDIR/Swale-$VERSION-windows-x86_64-portable.zip"
+echo "Portable zip (PORTABLE_ZIP=1)"
 "$HPY" -I - "$STAGE" "$ZIP" <<'PYEOF'
 import os, sys, time, zipfile
 src, out = sys.argv[1], sys.argv[2]
@@ -173,13 +177,14 @@ with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
                 z.writestr(zi, fh.read(), compresslevel=9)
 os.replace(tmp, out)
 PYEOF
+fi
 
 echo "Installer (NSIS, solid LZMA)"
 makensis -V4 -INPUTCHARSET UTF8 -DVERSION="$VERSION" -DSRCDIR="$STAGE" -DOUTFILE="$SETUP" "$HERE/installer.nsi" \
   > "$WORK/makensis.log" || { tail -40 "$WORK/makensis.log" >&2; exit 1; }
 tail -3 "$WORK/makensis.log"
 
-for f in "$ZIP" "$SETUP"; do
+for f in $ZIP "$SETUP"; do
   s=$(stat -c %s "$f")
   echo "$(basename "$f"): $s bytes ($(awk "BEGIN{printf \"%.1f\", $s/1048576}") MiB)  sha256 $(sha256sum "$f" | cut -d' ' -f1)"
 done
@@ -191,7 +196,7 @@ SPLIT_PART_MIB=${SPLIT_PART_MIB:-95}
 PARTS="$OUTDIR/Swale-$VERSION-windows-x86_64-parts"
 if [ "$SPLIT_LIMIT_MIB" != 0 ]; then
   rm -rf "$PARTS"
-  for f in "$ZIP" "$SETUP"; do
+  for f in $ZIP "$SETUP"; do
     [ "$(stat -c %s "$f")" -gt $((SPLIT_LIMIT_MIB * 1048576)) ] || continue
     mkdir -p "$PARTS"
     name=$(basename "$f")

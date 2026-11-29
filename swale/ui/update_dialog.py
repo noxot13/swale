@@ -55,9 +55,12 @@ class UpdateDialog(QDialog):
         self.btn_copy = QPushButton("Copy command")
         self.btn_term = primary("Run update in terminal")
         self.btn_update = primary("Download & install")
+        self.btn_full = QPushButton("Full download instead")
+        self.btn_full.setToolTip("Download the whole new AppImage / installer instead of the small update")
         self.btn_page = QPushButton("Release notes")
         self.btn_close = QPushButton("Close")
-        for w in (self.btn_copy, self.btn_term, self.btn_update, self.btn_page):
+        self.use_core = False
+        for w in (self.btn_copy, self.btn_term, self.btn_update, self.btn_full, self.btn_page):
             w.hide()
             row.addWidget(w)
         row.addStretch(1)
@@ -67,6 +70,7 @@ class UpdateDialog(QDialog):
         self.btn_copy.clicked.connect(self._copy)
         self.btn_term.clicked.connect(self._terminal)
         self.btn_update.clicked.connect(self._download)
+        self.btn_full.clicked.connect(self._download_full)
         self.btn_page.clicked.connect(lambda: self.info and QDesktopServices.openUrl(QUrl(self.info.url)))
         self.b.checked.connect(self._on_checked)
         self.b.progress.connect(self.bar.setValue)
@@ -120,6 +124,13 @@ class UpdateDialog(QDialog):
             self.btn_term.show()
             self._set_note("The terminal will ask for your password - Swale never sees it.")
         elif self.method in ("appimage", "windows"):
+            if info.core_asset:
+                from swale.core.components import human_size
+                self.use_core = True
+                self.btn_update.setText(f"Download & install ({human_size(info.core_size)})")
+                self.btn_full.show()
+                self._set_note("Small update: only Swale's own code is downloaded - Python, Qt and the "
+                               "bundled tools you already have stay as they are. Restart Swale afterwards.")
             self.btn_update.show()
         else:
             self.cmd.setText(au.source_hint())
@@ -137,13 +148,22 @@ class UpdateDialog(QDialog):
         except Exception as e:  # noqa: BLE001
             self._set_note(str(e))
 
+    def _download_full(self) -> None:
+        self.use_core = False
+        self.btn_full.hide()
+        self.btn_update.setText("Download & install")
+        self._download()
+
     def _download(self) -> None:
         self.btn_update.setEnabled(False)
+        self.btn_full.setEnabled(False)
         self.bar.show()
 
         def work():
             try:
-                if self.method == "appimage":
+                if self.use_core:
+                    self.b.done.emit(True, "core:" + au.update_core(self.info, self.b.progress.emit))
+                elif self.method == "appimage":
                     path = au.update_appimage(self.info, self.b.progress.emit)
                     self.b.done.emit(True, str(path))
                 else:
@@ -155,8 +175,19 @@ class UpdateDialog(QDialog):
 
     def _on_done(self, ok: bool, msg: str) -> None:
         self.btn_update.setEnabled(True)
+        self.btn_full.setEnabled(True)
         if not ok:
-            self._set_note("⚠ " + msg)
+            self._set_note("⚠ " + msg + (" You can try the full download instead." if self.use_core else ""))
+            return
+        if msg.startswith("core:"):
+            from swale.core import core_update
+            r = QMessageBox.question(self, "Update installed",
+                                     f"Swale {msg[5:]} is installed. Restart Swale now to use it?")
+            if r == QMessageBox.Yes:
+                core_update.restart()
+                QGuiApplication.quit()
+            else:
+                self._set_note(f"Swale {msg[5:]} starts the next time you open Swale.")
             return
         if self.method == "appimage":
             r = QMessageBox.question(self, "Update installed", "Swale was updated. Restart now?")

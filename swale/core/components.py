@@ -63,9 +63,10 @@ def human_size(n: int | None) -> str:
 
 
 def get_json(url: str, timeout: float = 20) -> dict:
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read().decode())
+    """GitHub / PyPI JSON through the 15-minute cache + rate-limit cool-down (netcache)."""
+    from swale.core import netcache
+    return netcache.get_json(url, {"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"},
+                             timeout=timeout)
 
 
 def download(url: str, dest: Path, progress: Progress | None = None, timeout: float = 60) -> Path:
@@ -116,12 +117,68 @@ class UpdateError(RuntimeError):
     pass
 
 
+# ---- "proven" updates: drop the one backup once the new copy has worked a while -----------------
+PROVEN_DAYS = 7                   # at least this many days ...
+PROVEN_USES = 3                   # ... and this many successful uses (e.g. finished TTS renders)
+PROVEN_MAX_DAYS = 30              # or this long, whatever happens
+
+
+def _proof_path(component_id: str) -> Path:
+    return backups_dir(component_id) / "proof.json"
+
+
+def note_installed(component_id: str, version: str | None) -> None:
+    p = _proof_path(component_id)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"version": version, "at": time.time(), "uses": 0}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def note_success(*component_ids: str) -> None:
+    """Something that depends on the component worked (e.g. a TTS render finished)."""
+    for cid in component_ids:
+        p = _proof_path(cid)
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        d["uses"] = int(d.get("uses", 0)) + 1
+        try:
+            p.write_text(json.dumps(d), encoding="utf-8")
+        except OSError:
+            pass
+
+
+def prune_proven_backups(now: float | None = None) -> list[str]:
+    """Delete backups of updates that have proven themselves. Returns the component ids."""
+    now = time.time() if now is None else now
+    gone = []
+    root = backups_dir()
+    if not root.exists():
+        return gone
+    for d in root.iterdir():
+        p = d / "proof.json"
+        try:
+            info = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        days = (now - float(info.get("at", now))) / 86400
+        if (days >= PROVEN_DAYS and int(info.get("uses", 0)) >= PROVEN_USES) or days >= PROVEN_MAX_DAYS:
+            shutil.rmtree(d, ignore_errors=True)
+            gone.append(d.name)
+    return gone
+
+
 # ---- base component -----------------------------------------------------------------------
 class Component:
     id = "component"
     name = "Component"
     description = ""
     can_install = True            # False -> updates happen elsewhere (package manager, installer)
+    keep_backups = 2              # how many old copies make_backup() keeps
+    prune_proven = False          # True -> the backup goes once the new copy has proven itself
 
     def __init__(self, fetch_json=get_json, fetcher=download):
         self.fetch_json = fetch_json
@@ -167,7 +224,8 @@ class Component:
         b = self.backups()
         return b[0].name if b else None
 
-    def make_backup(self, keep: int = 2) -> Path | None:
+    def make_backup(self, keep: int | None = None) -> Path | None:
+        keep = self.keep_backups if keep is None else keep
         files = [f for f in self.files() if f.exists()]
         if not files:
             return None
@@ -223,6 +281,8 @@ class Component:
         if ok:
             new = self.current()[0] or res.latest
             self.last = CheckResult(new, 0, "", "current", f"{self.name} {new} installed.")
+            if backup and self.prune_proven:
+                note_installed(self.id, new)
             return f"{self.name} updated to {new}" + (f" (was {old})." if old else ".")
         # automatic rollback
         if backup:
@@ -510,7 +570,8 @@ class CoreComponent(Component):
         from swale.core import app_update as au
         self.au = au
         self.method = au.install_method()
-        self.can_install = self.method == "appimage"
+        self.can_install = self.method in ("appimage", "windows")
+        self.mode = ""                 # "core" (small code-only update) | "full" | ""
 
     def removable_own_copy(self) -> bool:
         return False
@@ -519,47 +580,81 @@ class CoreComponent(Component):
         return bool(self.backups()) or bool(self.rollback_hint())
 
     def rollback(self) -> str:
+        from swale.core import core_update
+        if core_update.supported() and core_update.core_root().exists():
+            return core_update.rollback()
         if self.backups():
             return super().rollback() + " Restart Swale to use it."
         if self.rollback_hint():
             return self.rollback_hint()
         raise UpdateError("There is no backup of Swale to roll back to.")
 
+    def has_backup(self) -> bool:
+        from swale.core import core_update
+        return ((core_update.supported() and core_update.core_root().exists()) or bool(self.backups())
+                or bool(self.rollback_hint()))
+
     def files(self):
+        if self.mode == "core":
+            return []                  # the core installer keeps its own single backup
         if self.method == "appimage" and os.environ.get("APPIMAGE"):
             return [Path(os.environ["APPIMAGE"])]
         return []
 
     def current(self):
+        import swale
         from swale.ui.update_dialog import METHOD_LABELS
-        return __version__, METHOD_LABELS.get(self.method, self.method)
+        origin = METHOD_LABELS.get(self.method, self.method)
+        if getattr(swale, "CORE_OVERLAY", ""):
+            origin += f" · core update (bundle {swale.BUNDLED_VERSION})"
+        return __version__, origin
 
     def check(self):
         info = self.au.check_for_update()
+        self.mode = ""
         if info.status != "update":
             self.last = CheckResult(info.latest or None, 0, info.url, info.status, info.message)
             return self.last
         size = 0
-        if self.method in ("appimage", "windows"):
-            a = self.au.pick_asset(info.assets, self.method)
-            size = int((a or {}).get("size") or 0)
         msg = info.message
+        if self.method in ("appimage", "windows"):
+            if info.core_asset:
+                self.mode = "core"
+                size = info.core_size
+                msg += f" Small update: only Swale's own code ({human_size(size)})."
+            else:
+                self.mode = "full"
+                a = self.au.pick_asset(info.assets, self.method)
+                size = int((a or {}).get("size") or 0)
+                if self.method == "windows":
+                    msg += " Download & install from Check for updates."
         if self.method == "aur":
             msg += f" Update with: {self.au.aur_update_command()}"
-        elif self.method == "windows":
-            msg += " Download & install from Check for updates."
         elif self.method == "source":
             msg += " " + self.au.source_hint()
-        self.last = CheckResult(info.latest, size, info.url, "update", msg, extra={"info": info})
+        self.last = CheckResult(info.latest, size, info.url, "update", msg, extra={"info": info, "mode": self.mode})
         return self.last
 
     def install(self, res, workdir, progress, log):
         info = res.extra.get("info")
         if not info:
             raise UpdateError("Check for updates first.")
+        if res.extra.get("mode") == "core":
+            self.mode = "core"
+            ver = self.au.update_core(info, progress)
+            log(f"Swale core {ver} installed - restart Swale to use it.")
+            return
+        if self.method != "appimage":
+            raise UpdateError("Use Settings → Check for updates to download and run the new installer.")
         self.au.update_appimage(info, progress)
 
     def self_check(self):
+        if self.mode == "core":
+            from swale.core import core_update
+            ok, why = core_update.verify(core_update.core_root())
+            if not ok:
+                core_update.rollback()     # back to the previous core / the bundled code
+            return ok, why
         target = os.environ.get("APPIMAGE")
         if not target:
             return True, ""
@@ -586,6 +681,8 @@ class AddonCodeComponent(Component):
         self.name = f"{name} add-on"
         self.description = f"The {name} add-on's own code (installed from a Swale add-on package)."
         self.can_install = True
+        self.keep_backups = 1          # one backup, removed once the new version has proven itself
+        self.prune_proven = True
 
     def files(self):
         return [addon_code_dir() / self.addon_id]
@@ -646,8 +743,11 @@ class AddonCodeComponent(Component):
         install_addon_package(z, expect_id=self.addon_id, backup=False)
 
     def self_check(self):
-        from swale.addons.official import verify_addon_code
-        return verify_addon_code(self.addon_id)
+        from swale.addons.official import run_addon_selftest, verify_addon_code
+        ok, why = verify_addon_code(self.addon_id)
+        if not ok:
+            return ok, why
+        return run_addon_selftest(self.addon_id)     # e.g. TTS: a short test clip with the new code
 
 
 # ---- add-on Python packages (pip --target) -----------------------------------------------------------
@@ -661,6 +761,8 @@ class AddonRuntimeComponent(Component):
         self.id = f"runtime-{addon.id}"
         self.name = f"{addon.name} runtime" if addon.id != "tts" else "Kokoro TTS runtime"
         self.description = "Python packages the add-on installed (" + ", ".join(self.packages()) + ")."
+        self.keep_backups = 1          # one backup, removed once the new version has proven itself
+        self.prune_proven = True
 
     def packages(self) -> list[str]:
         out = []
@@ -741,7 +843,8 @@ class AddonRuntimeComponent(Component):
             return False, str(e)
         if r.returncode != 0:
             return False, (r.stderr.strip().splitlines() or ["import failed"])[-1]
-        return True, ""
+        from swale.addons.official import run_addon_selftest
+        return run_addon_selftest(self.addon.id)     # TTS: generate a short test clip
 
 
 # ---- Kokoro model files --------------------------------------------------------------------------------
