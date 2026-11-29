@@ -16,37 +16,48 @@ Default folders: `<Music>/Swale`, `<Music>/Swale/Recordings`, `<Music>/Swale/Con
 
 ## Install
 
-### Arch / CachyOS (AUR)
+Downloads and checksums (`SHA256SUMS`) are on the [v0.4.0 release](https://github.com/noxot13/swale/releases/tag/v0.4.0).
 
-The `swale` AUR package is coming soon. AUR new-account registration is currently closed, so it can't be published just yet.
+### Windows 10 / 11 (x86_64)
 
-Once it's up:
+Download the installer or the portable zip from [Releases](https://github.com/noxot13/swale/releases).
+
+- **Installer** (`Swale-0.4.0-windows-x86_64-setup.exe`) — run it, then choose "Install for me only" (no admin, `%LOCALAPPDATA%\Programs\Swale`) or "Install for all users" (`C:\Program Files\Swale`). Settings always stay per user (`%APPDATA%\swale`, `%LOCALAPPDATA%\swale`).
+- **Portable** (`Swale-0.4.0-windows-x86_64-portable.zip`) — extract the zip and run `Swale.exe`. `Swale-debug.bat` opens Swale with a console for troubleshooting.
+
+Windows SmartScreen may warn the first time ("Windows protected your PC") because this build isn't code-signed: click **More info**, then **Run anyway**. Recording uses WASAPI loopback; track names come from the Windows Media Session.
+
+### AppImage (any recent x86_64 Linux)
+
+Ubuntu / Pop!_OS 22.04+, Debian 12+, Fedora, Arch, and other systems with glibc 2.35 or newer. Download `Swale-0.4.0-x86_64.AppImage` from [Releases](https://github.com/noxot13/swale/releases), mark it executable, and run it:
+
+```sh
+chmod +x Swale-0.4.0-x86_64.AppImage
+./Swale-0.4.0-x86_64.AppImage
+```
+
+Needs FUSE (install `libfuse2` on Ubuntu/Debian, `fuse2` on Arch, or `fuse` on Fedora if it fails to start). The AppImage bundles a portable Python and a trimmed PySide6. ffmpeg, yt-dlp and deno can come from your system packages or from Settings → Components & updates (yt-dlp also from Settings → Update yt-dlp). On first run it registers a "Swale (AppImage)" launcher entry (kept in sync if the file moves) and carries its own playerctl. Optional add-ons such as TTS & Ambience install on demand with the AppImage's own pip into `~/.local/share/swale/addons/`.
+
+### Arch / CachyOS
+
+AUR new-account registration is currently closed (after a malicious-package incident), so the `swale` AUR package isn't published yet. It will go up once registration reopens:
 
 ```sh
 yay -S swale
 # or: paru -S swale
 ```
 
-That installs Swale with Python, PySide6, ffmpeg, yt-dlp, deno and playerctl from the official repos.
-
-### AppImage (any recent x86_64 Linux)
-
-Ubuntu / Pop!_OS 22.04+, Debian 12+, Fedora, Arch, and other systems with glibc 2.35 or newer.
-
-Download `Swale-<version>-x86_64.AppImage` from [Releases](https://github.com/noxot13/swale/releases), mark it executable, and run it:
+Until then, download `PKGBUILD` and `swale-0.4.0.tar.gz` from the [v0.4.0 release](https://github.com/noxot13/swale/releases/tag/v0.4.0) into the same folder, then:
 
 ```sh
-chmod +x Swale-*-x86_64.AppImage
-./Swale-*-x86_64.AppImage
+makepkg -si
 ```
 
-A 0.4.0 AppImage isn't attached yet; it will be added to the release when that build is ready. The AppImage bundles a portable Python and a trimmed PySide6. ffmpeg can come from your system (`sudo apt install ffmpeg`) or from Settings → Components & updates; yt-dlp from the system or Settings → Update yt-dlp. On first run it registers a "Swale (AppImage)" launcher entry (kept in sync if the file moves) and carries its own playerctl. Optional add-ons such as TTS & Ambience install on demand with the AppImage's own pip into `~/.local/share/swale/addons/`.
+That builds Swale and installs it with Python, PySide6, ffmpeg, yt-dlp, deno and playerctl from the official repos.
 
-### Windows 10 / 11 (x86_64)
+### TTS & Ambience (optional add-on)
 
-Download the installer (`Swale-<version>-windows-x86_64-setup.exe`) or the portable zip from [Releases](https://github.com/noxot13/swale/releases). Windows builds for 0.4.0 will be attached when they're ready.
-
-The installer can be "Install for me only" (no admin, `%LOCALAPPDATA%\Programs\Swale`) or "Install for all users" (`C:\Program Files\Swale`). Settings always stay per user (`%APPDATA%\swale`, `%LOCALAPPDATA%\swale`). Recording uses WASAPI loopback; track names come from the Windows Media Session. `Swale-debug.bat` in the portable zip runs Swale with a console for troubleshooting.
+Not required for download, record or convert. Download `swale-addon-tts-0.4.0.zip` from [Releases](https://github.com/noxot13/swale/releases), then in Swale open **Add-ons → Install add-on package…** and choose the zip.
 
 ### From source
 
@@ -59,11 +70,13 @@ cd swale
 swale --check                     # list detected tools
 ```
 
+You can also extract `swale-0.4.0.tar.gz` from the release and run `./install.sh` from that folder.
+
 ## Updating
 
-- **AUR:** `yay -Syu swale` or `paru -Syu swale`, or Settings → Check for updates (opens the command in a terminal).
 - **AppImage:** Settings → Check for updates downloads the new file, verifies it, and swaps it in place.
 - **Windows:** Settings → Check for updates downloads the new installer (or zip) and launches it.
+- **Arch (PKGBUILD install):** download the new `PKGBUILD` and source tarball and run `makepkg -si` again. Once the AUR package is up: `yay -Syu swale` or `paru -Syu swale`, or Settings → Check for updates (opens the command in a terminal).
 - **From source:** `git pull` and run `./install.sh` again.
 - yt-dlp, ffmpeg, deno, and official add-ons can be updated on their own from Settings → Components & updates (backup, install, self-check, automatic rollback).
 
