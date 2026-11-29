@@ -1,6 +1,6 @@
 # Swale
 
-A calm, dark media toolkit for Linux and Windows. Download audio and video, record what's playing, convert and shrink files, and optionally make layered text-to-speech tracks.
+A calm, dark media toolkit for Linux and Windows. Download audio and video, record what's playing, convert and resize files, and optionally make layered text-to-speech tracks.
 
 **Version 0.4.0** · [GitHub](https://github.com/noxot13/swale) · License: [MIT](LICENSE)
 
