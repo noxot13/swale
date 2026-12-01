@@ -73,6 +73,42 @@ def backups_dir(component: str = "") -> Path:
     return d / component if component else d
 
 
+def overrides_dir() -> Path:
+    """Your own versions of Swale's text files (notes, prompt snippets, the online config ...).
+    A file here wins over the one Swale ships and survives every update. Always in your own data
+    folder, never inside the AppImage / Program Files / pacman's files."""
+    return data_dir() / "overrides"
+
+
+def remote_dir() -> Path:
+    """The last online config Swale downloaded (kept with its signature)."""
+    return data_dir() / "remote"
+
+
+def hotfix_dir() -> Path:
+    """Signed hot-fixes: one or two replaced Python files for this exact Swale version."""
+    return data_dir() / "hotfix"
+
+
+def sites_dir() -> Path:
+    """Updated site plug-ins (Suno, page grabber ...), newer than the ones Swale ships."""
+    return data_dir() / "sites"
+
+
+def work_tmp_dir(name: str = "") -> Path:
+    """Scratch space inside Swale's own data folder (pip downloads, unpacking). Keeps big
+    temporary files off a small /tmp (tmpfs) and on the same drive as the result."""
+    d = data_dir() / "tmp" / name if name else data_dir() / "tmp"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def cache_dir(name: str = "") -> Path:
+    d = data_dir() / "cache" / name if name else data_dir() / "cache"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
 def firefox_profile_dir() -> Path:
     """Swale's own Firefox profile (Downloader > Sign in with Firefox)."""
     return data_dir() / "firefox-profile"

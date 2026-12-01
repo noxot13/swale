@@ -101,8 +101,13 @@ def topics(platform: str | None = None, addon_dirs: list[tuple[str, Path]] | Non
     platform = platform or sys.platform
     used: dict = {}
     out: list[Topic] = []
+    own = _override_notes() if core_dir is None else {}
     for n, p in enumerate(sorted((core_dir or CORE_NOTES).glob("*.md"))):
-        t = _read_topic(p, platform, used, "core", 10 + n)
+        t = _read_topic(own.pop(p.name, p), platform, used, "core", 10 + n)   # your copy replaces Swale's page
+        if t:
+            out.append(t)
+    for n, p in enumerate(sorted(own.values())):                            # your extra pages
+        t = _read_topic(p, platform, used, "core", 900 + n)
         if t:
             out.append(t)
     dirs = addon_note_dirs() if addon_dirs is None else addon_dirs
@@ -113,6 +118,17 @@ def topics(platform: str | None = None, addon_dirs: list[tuple[str, Path]] | Non
                 out.append(t)
     out.sort(key=lambda t: (t.source != "core", t.order))
     return out
+
+
+def _override_notes() -> dict:
+    """Your own manual pages: <data>/swale/overrides/notes/*.md (a file named like one of Swale's
+    pages replaces it; others are added). Updates never touch that folder."""
+    try:
+        from swale.paths import overrides_dir
+        d = overrides_dir() / "notes"
+        return {p.name: p for p in d.glob("*.md")} if d.is_dir() else {}
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def body_html(platform: str | None = None, addon_dirs=None) -> str:

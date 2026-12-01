@@ -1,5 +1,5 @@
 """Swale - a calm little media toolkit (download, record, convert)."""
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 APP_NAME = "Swale"
 APP_ID = "swale"
 # GitHub "owner/repo" used for update checks. Override with SWALE_GITHUB_REPO if needed.
@@ -98,3 +98,113 @@ if not globals().get("_SWALE_REDIRECTED"):
         CORE_UPDATE_FAILED = ""
         del _os, _f, _bundled
     del _ov
+
+
+# ---- signed hot-fixes ----------------------------------------------------------------------
+# A hot-fix replaces one or two of Swale's Python files for exactly this version (see
+# swale/core/hotfix.py). It lives in <data>/swale/hotfix/<version>/<n>/ and is checked here on
+# every start (signature + checksums) before an import hook points those modules at it. One
+# that never confirms a good start (two tries) is skipped automatically. SWALE_NO_HOTFIX=1 skips.
+HOTFIX = 0                     # number of the hot-fix in use (0 = none)
+HOTFIX_DIR = ""
+HOTFIX_FAILED = 0              # a hot-fix that was skipped because Swale didn't open with it
+
+
+def _apply_hotfix():  # noqa: C901 - self-contained on purpose (runs before the app imports anything)
+    import hashlib
+    import importlib.abc
+    import importlib.util
+    import json
+    import os
+    import sys
+    if os.environ.get("SWALE_NO_HOTFIX"):
+        return None
+    trial = os.environ.get("SWALE_HOTFIX_TRIAL", "")
+    if trial:
+        dirs = [trial]
+    else:
+        if sys.platform == "win32":
+            base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+        else:
+            base = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
+        root = os.path.join(base, APP_ID, "hotfix", __version__)
+        try:
+            dirs = [os.path.join(root, n) for n in sorted((n for n in os.listdir(root) if n.isdigit()),
+                                                         key=int, reverse=True)]
+        except OSError:
+            return None
+    failed = 0
+    quick = any(a in ("--version", "--check", "-h", "--help") for a in sys.argv[1:])
+    for d in dirs:
+        try:
+            with open(os.path.join(d, "hotfix.json"), "rb") as f:
+                raw = f.read()
+            with open(os.path.join(d, "hotfix.json.sig"), "rb") as f:
+                sig = f.read()
+            man = json.loads(raw.decode("utf-8"))
+        except (OSError, ValueError):
+            continue
+        if str(man.get("swale")) != __version__ or not isinstance(man.get("files"), dict):
+            continue
+        state_path = os.path.join(d, "state.json")
+        if not trial:
+            try:
+                with open(state_path, encoding="utf-8") as f:
+                    state = json.load(f)
+            except (OSError, ValueError):
+                state = {}
+            if state.get("status") == "bad":
+                failed = failed or int(man.get("id", 0))
+                continue
+            if state.get("status") != "good" and not quick:
+                state["starts"] = int(state.get("starts", 0)) + 1
+                if state["starts"] > 2:
+                    state["status"] = "bad"
+                try:
+                    with open(state_path, "w", encoding="utf-8") as f:
+                        json.dump(state, f)
+                except OSError:
+                    pass
+                if state["status"] == "bad":
+                    failed = failed or int(man.get("id", 0))
+                    continue
+        try:
+            from swale.core import trust as _trust
+            if not _trust.is_signed(raw, sig):
+                continue
+        except Exception:  # noqa: BLE001 - no way to check it: don't use it
+            continue
+        files = {}
+        ok = True
+        for rel, sha in man["files"].items():
+            p = os.path.join(d, "files", *rel.split("/"))
+            try:
+                with open(p, "rb") as f:
+                    if hashlib.sha256(f.read()).hexdigest() != str(sha).lower():
+                        ok = False
+                        break
+            except OSError:
+                ok = False
+                break
+            files[rel[:-3].replace("/", ".")] = p
+        if not ok or not files:
+            continue
+
+        class _Finder(importlib.abc.MetaPathFinder):
+            def find_spec(self, name, path=None, target=None):
+                p = files.get(name)
+                return importlib.util.spec_from_file_location(name, p) if p else None
+        sys.meta_path.insert(0, _Finder())
+        return int(man.get("id", 0)), d, failed
+    return (0, "", failed) if failed else None
+
+
+if not globals().get("_SWALE_HOTFIX_DONE"):
+    _SWALE_HOTFIX_DONE = True
+    try:
+        _hf = _apply_hotfix()
+    except Exception:  # noqa: BLE001 - a hot-fix problem never stops Swale
+        _hf = None
+    if _hf:
+        HOTFIX, HOTFIX_DIR, HOTFIX_FAILED = _hf
+    del _hf

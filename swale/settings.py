@@ -60,6 +60,11 @@ DEFAULTS: dict[str, Any] = {
     # Tools / updates
     "appimage_launcher": True,   # AppImage: keep "Swale (AppImage)" in the app launcher
     "playerctl_bundled": False,  # AppImage: use the playerctl copy that ships inside it
+    # Online fixes & tips (0.7)
+    "remote_config": True,        # read the signed online config (starter models, tips, fixes)
+    "auto_hotfix": True,          # install signed hot-fixes / site plug-ins it lists
+    "ytdlp_auto_update": True,    # weekly check of Swale's own yt-dlp copy
+    "ytdlp_auto_checked": 0,
     # Add-ons
     "addons_enabled": [],
 }

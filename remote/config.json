@@ -1,0 +1,560 @@
+{
+ "schema": 1,
+ "issued": "2026-12-01T00:00:00Z",
+ "min_swale": "0.7.0",
+ "about": "Swale online config. Signed with the project's key (config.json.sig); Swale ignores it otherwise.",
+ "update_message": {},
+ "tips": [
+  "Downloader: a short link (t.co, bit.ly, suno.com/s/...) is opened first, so the real page decides how it downloads.",
+  "Converter → Images turns any picture into an ICO with the sizes you tick.",
+  "AI Images: Get models… finds files from Civitai, civitai.red and Hugging Face links and puts each into the right folder.",
+  "Your own notes, prompt snippets or settings files in the overrides folder win over Swale's and survive updates."
+ ],
+ "features": {},
+ "addons": {
+  "blocklist": [],
+  "tts": {
+   "version": "0.7.0",
+   "min_swale": "0.5.0",
+   "url": "https://github.com/noxot13/swale/releases/download/v0.7.0/swale-addon-tts-0.7.0.zip",
+   "sha256": "4b4e1f83a9feac89bbf3a4bc7506fbb91e0610a41ed7372105d1163ee8955f23",
+   "size": 35260
+  },
+  "images": {
+   "version": "0.7.0",
+   "min_swale": "0.7.0",
+   "url": "https://github.com/noxot13/swale/releases/download/v0.7.0/swale-addon-images-0.7.0.zip",
+   "sha256": "413a0a7848772bed4897678bd282a601f7cc2dbebea8ffc0e3fb6633949029e0",
+   "size": 109122,
+   "min_version": "0.7.0"
+  }
+ },
+ "gpu": {
+  "amd_windows": {
+   "index_url": "https://stable.repo.amd.com/rocm/whl-next/",
+   "torch_page": "https://stable.repo.amd.com/rocm/whl-next/",
+   "targets": {
+    "gfx1201": [
+     "RX 9070",
+     "AI PRO R9700"
+    ],
+    "gfx1200": [
+     "RX 9060"
+    ],
+    "gfx1100": [
+     "RX 7900",
+     "PRO W7900",
+     "PRO W7800"
+    ],
+    "gfx1101": [
+     "RX 7800",
+     "RX 7700",
+     "PRO W7700"
+    ],
+    "gfx1102": [
+     "RX 7600",
+     "PRO W7600"
+    ],
+    "gfx1151": [
+     "8060S",
+     "8050S",
+     "8040S"
+    ],
+    "gfx1150": [
+     "890M",
+     "880M"
+    ]
+   },
+   "preview_targets": {
+    "gfx1103": [
+     "780M",
+     "760M",
+     "740M"
+    ],
+    "gfx1030": [
+     "RX 6800",
+     "RX 6900",
+     "RX 6950"
+    ],
+    "gfx1031": [
+     "RX 6700",
+     "RX 6750"
+    ],
+    "gfx1032": [
+     "RX 6600",
+     "RX 6650"
+    ],
+    "gfx1034": [
+     "RX 6500",
+     "RX 6400"
+    ],
+    "gfx1035": [
+     "680M",
+     "660M"
+    ]
+   },
+   "vision_offset": 15,
+   "skip_audio": true
+  },
+  "amd_linux": {
+   "flavor": "rocm7.2",
+   "hsa_override": {
+    "gfx1103": "11.0.0",
+    "gfx1102": "11.0.0",
+    "gfx1035": "10.3.0",
+    "gfx1036": "10.3.0",
+    "gfx1034": "10.3.0",
+    "gfx1033": "10.3.0",
+    "gfx1032": "10.3.0",
+    "gfx1031": "10.3.0",
+    "gfx90c": "9.0.0"
+   }
+  }
+ },
+ "starter_models": [
+  {
+   "id": "dreamshaper-8",
+   "name": "DreamShaper 8",
+   "base": "SD 1.5",
+   "style": "general",
+   "tier": 8,
+   "type": "checkpoint",
+   "files": [
+    {
+     "name": "DreamShaper_8_pruned.safetensors",
+     "folder": "checkpoints",
+     "url": "https://huggingface.co/Lykon/DreamShaper/resolve/main/DreamShaper_8_pruned.safetensors",
+     "size": 2132625894
+    }
+   ],
+   "settings": {
+    "width": 512,
+    "height": 768,
+    "steps": 25,
+    "cfg": 7.0,
+    "sampler": "dpmpp_2m",
+    "scheduler": "karras",
+    "clip_skip": -1
+   },
+   "about": "All-round SD 1.5 model: photos, art, fantasy. Small and quick - the best pick for processor-only or 4-6 GB cards.",
+   "page": "https://huggingface.co/Lykon/DreamShaper",
+   "license": "CreativeML OpenRAIL-M"
+  },
+  {
+   "id": "counterfeit-v3",
+   "name": "Counterfeit V3.0",
+   "base": "SD 1.5",
+   "style": "anime",
+   "tier": 8,
+   "type": "checkpoint",
+   "files": [
+    {
+     "name": "Counterfeit-V3.0_fp16.safetensors",
+     "folder": "checkpoints",
+     "url": "https://huggingface.co/gsdf/Counterfeit-V3.0/resolve/main/Counterfeit-V3.0_fp16.safetensors",
+     "size": 4244124028
+    }
+   ],
+   "settings": {
+    "width": 512,
+    "height": 768,
+    "steps": 25,
+    "cfg": 7.0,
+    "sampler": "dpmpp_2m",
+    "scheduler": "karras",
+    "clip_skip": -2
+   },
+   "about": "Anime / illustration style on SD 1.5. Light enough for older cards.",
+   "page": "https://huggingface.co/gsdf/Counterfeit-V3.0",
+   "license": "CreativeML OpenRAIL-M"
+  },
+  {
+   "id": "anima-turbo",
+   "name": "Anima Turbo 1.1",
+   "base": "Anima",
+   "style": "anime",
+   "tier": 8,
+   "type": "anima",
+   "files": [
+    {
+     "name": "anima-turbo-v1.1.safetensors",
+     "folder": "diffusion_models",
+     "url": "https://huggingface.co/circlestone-labs/Anima/resolve/main/split_files/diffusion_models/anima-turbo-v1.1.safetensors",
+     "size": 4182230656
+    },
+    {
+     "name": "qwen_3_06b_base.safetensors",
+     "folder": "text_encoders",
+     "url": "https://huggingface.co/circlestone-labs/Anima/resolve/main/split_files/text_encoders/qwen_3_06b_base.safetensors",
+     "size": 1192135096
+    },
+    {
+     "name": "qwen_image_vae.safetensors",
+     "folder": "vae",
+     "url": "https://huggingface.co/circlestone-labs/Anima/resolve/main/split_files/vae/qwen_image_vae.safetensors",
+     "size": 253806246
+    }
+   ],
+   "settings": {
+    "steps": 10,
+    "cfg": 1.0,
+    "sampler": "euler",
+    "scheduler": "simple"
+   },
+   "about": "Modern anime / illustration model in few steps. Runs on 8 GB.",
+   "page": "https://huggingface.co/circlestone-labs/Anima",
+   "license": "see the model page"
+  },
+  {
+   "id": "juggernaut-xl-9",
+   "name": "Juggernaut XL v9",
+   "base": "SDXL",
+   "style": "realistic",
+   "tier": 12,
+   "type": "checkpoint",
+   "files": [
+    {
+     "name": "Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors",
+     "folder": "checkpoints",
+     "url": "https://huggingface.co/RunDiffusion/Juggernaut-XL-v9/resolve/main/Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors",
+     "size": 7105348188
+    }
+   ],
+   "settings": {
+    "width": 832,
+    "height": 1216,
+    "steps": 28,
+    "cfg": 5.0,
+    "sampler": "dpmpp_2m",
+    "scheduler": "karras",
+    "clip_skip": -1
+   },
+   "about": "Photographic SDXL model: people, places, products.",
+   "page": "https://huggingface.co/RunDiffusion/Juggernaut-XL-v9",
+   "license": "see the model page"
+  },
+  {
+   "id": "illustrious-xl-2",
+   "name": "Illustrious XL 2.0",
+   "base": "Illustrious (SDXL)",
+   "style": "anime",
+   "tier": 12,
+   "type": "checkpoint",
+   "files": [
+    {
+     "name": "Illustrious-XL-v2.0.safetensors",
+     "folder": "checkpoints",
+     "url": "https://huggingface.co/OnomaAIResearch/Illustrious-XL-v2.0/resolve/main/Illustrious-XL-v2.0.safetensors",
+     "size": 6938040674
+    }
+   ],
+   "settings": {
+    "width": 832,
+    "height": 1216,
+    "steps": 28,
+    "cfg": 6.0,
+    "sampler": "euler_ancestral",
+    "scheduler": "normal",
+    "clip_skip": -2
+   },
+   "about": "Anime base model most Illustrious LoRAs are made for.",
+   "page": "https://huggingface.co/OnomaAIResearch/Illustrious-XL-v2.0",
+   "license": "see the model page"
+  },
+  {
+   "id": "pony-v6",
+   "name": "Pony Diffusion V6 XL",
+   "base": "Pony (SDXL)",
+   "style": "stylized",
+   "tier": 12,
+   "type": "checkpoint",
+   "files": [
+    {
+     "name": "ponyDiffusionV6XL_v6StartWithThisOne.safetensors",
+     "folder": "checkpoints",
+     "url": "https://huggingface.co/LyliaEngine/Pony_Diffusion_V6_XL/resolve/main/ponyDiffusionV6XL_v6StartWithThisOne.safetensors",
+     "size": 6938041050
+    },
+    {
+     "name": "sdxl_vae.safetensors",
+     "folder": "vae",
+     "url": "https://huggingface.co/stabilityai/sdxl-vae/resolve/main/sdxl_vae.safetensors",
+     "size": 334641164
+    }
+   ],
+   "settings": {
+    "width": 832,
+    "height": 1216,
+    "steps": 28,
+    "cfg": 7.0,
+    "sampler": "euler_ancestral",
+    "scheduler": "normal",
+    "clip_skip": -2,
+    "vae": "sdxl_vae.safetensors"
+   },
+   "about": "Cartoon / anime / furry styles with a huge LoRA library. Start prompts with the score_9 snippet.",
+   "page": "https://huggingface.co/LyliaEngine/Pony_Diffusion_V6_XL",
+   "license": "see the model page"
+  },
+  {
+   "id": "krea2-turbo-fp8",
+   "name": "Krea 2 Turbo (FP8)",
+   "base": "Krea 2",
+   "style": "realistic",
+   "tier": 12,
+   "type": "diffusion",
+   "files": [
+    {
+     "name": "krea2_turbo_fp8_scaled.safetensors",
+     "folder": "diffusion_models",
+     "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_turbo_fp8_scaled.safetensors",
+     "size": 13141730784
+    },
+    {
+     "name": "qwen3vl_4b_fp8_scaled.safetensors",
+     "folder": "text_encoders",
+     "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
+     "size": 5242467968
+    },
+    {
+     "name": "qwen_image_vae.safetensors",
+     "folder": "vae",
+     "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors",
+     "size": 253806246
+    }
+   ],
+   "settings": {
+    "clip": "qwen3vl_4b_fp8_scaled.safetensors",
+    "clip2": "",
+    "clip_type": "krea2",
+    "vae": "qwen_image_vae.safetensors",
+    "steps": 8,
+    "cfg": 1.0,
+    "sampler": "euler",
+    "scheduler": "simple"
+   },
+   "about": "Krea 2 in FP8: very natural photos and art in few steps. Runs on 12 GB cards (ComfyUI moves what doesn't fit into system memory).",
+   "page": "https://huggingface.co/Comfy-Org/Krea-2",
+   "license": "see the model page"
+  },
+  {
+   "id": "flux-schnell-q4",
+   "name": "Flux.1 Schnell (GGUF Q4)",
+   "base": "Flux",
+   "style": "general",
+   "tier": 12,
+   "type": "diffusion",
+   "files": [
+    {
+     "name": "flux1-schnell-Q4_K_S.gguf",
+     "folder": "diffusion_models",
+     "url": "https://huggingface.co/city96/FLUX.1-schnell-gguf/resolve/main/flux1-schnell-Q4_K_S.gguf",
+     "size": 6783943712
+    },
+    {
+     "name": "clip_l.safetensors",
+     "folder": "text_encoders",
+     "url": "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/clip_l.safetensors",
+     "size": 246144152
+    },
+    {
+     "name": "t5xxl_fp8_e4m3fn.safetensors",
+     "folder": "text_encoders",
+     "url": "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp8_e4m3fn.safetensors",
+     "size": 4893934904
+    },
+    {
+     "name": "flux-vae-bf16.safetensors",
+     "folder": "vae",
+     "url": "https://huggingface.co/Kijai/flux-fp8/resolve/main/flux-vae-bf16.safetensors",
+     "size": 167664710
+    }
+   ],
+   "settings": {
+    "clip": "clip_l.safetensors",
+    "clip2": "t5xxl_fp8_e4m3fn.safetensors",
+    "clip_type": "flux",
+    "vae": "flux-vae-bf16.safetensors",
+    "steps": 4,
+    "cfg": 1.0,
+    "sampler": "euler",
+    "scheduler": "simple",
+    "guidance": 3.5
+   },
+   "needs_node": "UnetLoaderGGUF",
+   "node_page": "https://github.com/city96/ComfyUI-GGUF",
+   "about": "Flux in 4 steps, compressed (GGUF) to fit 8-12 GB. Needs the ComfyUI-GGUF custom node.",
+   "page": "https://huggingface.co/city96/FLUX.1-schnell-gguf",
+   "license": "Apache 2.0"
+  },
+  {
+   "id": "krea2-raw-fp8",
+   "name": "Krea 2 (FP8, full steps)",
+   "base": "Krea 2",
+   "style": "realistic",
+   "tier": 16,
+   "type": "diffusion",
+   "files": [
+    {
+     "name": "krea2_raw_fp8_scaled.safetensors",
+     "folder": "diffusion_models",
+     "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_raw_fp8_scaled.safetensors",
+     "size": 13141730784
+    },
+    {
+     "name": "qwen3vl_4b_fp8_scaled.safetensors",
+     "folder": "text_encoders",
+     "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
+     "size": 5242467968
+    },
+    {
+     "name": "qwen_image_vae.safetensors",
+     "folder": "vae",
+     "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors",
+     "size": 253806246
+    }
+   ],
+   "settings": {
+    "clip": "qwen3vl_4b_fp8_scaled.safetensors",
+    "clip2": "",
+    "clip_type": "krea2",
+    "vae": "qwen_image_vae.safetensors",
+    "steps": 24,
+    "cfg": 1.0,
+    "sampler": "euler",
+    "scheduler": "simple"
+   },
+   "about": "The full Krea 2 model for the best detail; takes more steps than Turbo.",
+   "page": "https://huggingface.co/Comfy-Org/Krea-2",
+   "license": "see the model page"
+  },
+  {
+   "id": "flux-dev-fp8",
+   "name": "Flux.1 Dev (FP8)",
+   "base": "Flux",
+   "style": "general",
+   "tier": 16,
+   "type": "diffusion",
+   "files": [
+    {
+     "name": "flux1-dev-fp8-e4m3fn.safetensors",
+     "folder": "diffusion_models",
+     "url": "https://huggingface.co/Kijai/flux-fp8/resolve/main/flux1-dev-fp8-e4m3fn.safetensors",
+     "size": 11901525888
+    },
+    {
+     "name": "clip_l.safetensors",
+     "folder": "text_encoders",
+     "url": "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/clip_l.safetensors",
+     "size": 246144152
+    },
+    {
+     "name": "t5xxl_fp8_e4m3fn.safetensors",
+     "folder": "text_encoders",
+     "url": "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp8_e4m3fn.safetensors",
+     "size": 4893934904
+    },
+    {
+     "name": "flux-vae-bf16.safetensors",
+     "folder": "vae",
+     "url": "https://huggingface.co/Kijai/flux-fp8/resolve/main/flux-vae-bf16.safetensors",
+     "size": 167664710
+    }
+   ],
+   "settings": {
+    "clip": "clip_l.safetensors",
+    "clip2": "t5xxl_fp8_e4m3fn.safetensors",
+    "clip_type": "flux",
+    "vae": "flux-vae-bf16.safetensors",
+    "weight_dtype": "fp8_e4m3fn",
+    "steps": 20,
+    "cfg": 1.0,
+    "sampler": "euler",
+    "scheduler": "simple",
+    "guidance": 3.5
+   },
+   "about": "Flux Dev: strong prompt following and text in pictures. Non-commercial licence.",
+   "page": "https://huggingface.co/Kijai/flux-fp8",
+   "license": "FLUX.1 [dev] Non-Commercial"
+  },
+  {
+   "id": "noobai-xl-11",
+   "name": "NoobAI XL 1.1",
+   "base": "Illustrious (SDXL)",
+   "style": "anime",
+   "tier": 16,
+   "type": "checkpoint",
+   "files": [
+    {
+     "name": "NoobAI-XL-v1.1.safetensors",
+     "folder": "checkpoints",
+     "url": "https://huggingface.co/Laxhar/noobai-XL-1.1/resolve/main/NoobAI-XL-v1.1.safetensors",
+     "size": 7105349958
+    }
+   ],
+   "settings": {
+    "width": 832,
+    "height": 1216,
+    "steps": 28,
+    "cfg": 5.0,
+    "sampler": "euler_ancestral",
+    "scheduler": "normal",
+    "clip_skip": -2
+   },
+   "about": "Detailed anime model trained further from Illustrious.",
+   "page": "https://huggingface.co/Laxhar/noobai-XL-1.1",
+   "license": "see the model page"
+  }
+ ],
+ "snippets": [
+  {
+   "name": "Pony quality tags",
+   "kind": "prompt",
+   "text": "score_9, score_8_up, score_7_up, ",
+   "where": "start"
+  },
+  {
+   "name": "Illustrious / NoobAI quality",
+   "kind": "prompt",
+   "text": "masterpiece, best quality, very aesthetic, absurdres, ",
+   "where": "start"
+  },
+  {
+   "name": "Photo look",
+   "kind": "prompt",
+   "text": ", photo, 35mm, natural light, sharp focus, detailed skin"
+  },
+  {
+   "name": "Soft painting",
+   "kind": "prompt",
+   "text": ", soft digital painting, painterly, warm light"
+  },
+  {
+   "name": "Cinematic",
+   "kind": "prompt",
+   "text": ", cinematic lighting, film grain, shallow depth of field"
+  },
+  {
+   "name": "General negative",
+   "kind": "negative",
+   "text": "lowres, bad anatomy, bad hands, worst quality, low quality, blurry, watermark, text"
+  },
+  {
+   "name": "Pony negative",
+   "kind": "negative",
+   "text": "score_4, score_5, score_6, lowres, bad anatomy, watermark"
+  },
+  {
+   "name": "Photo negative",
+   "kind": "negative",
+   "text": "cartoon, illustration, 3d render, plastic skin, oversaturated, blurry"
+  }
+ ],
+ "site_rules": {
+  "short_hosts": [],
+  "short_path_hosts": {},
+  "headers": {}
+ },
+ "hotfixes": [],
+ "site_plugins": []
+}

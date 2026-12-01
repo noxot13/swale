@@ -88,6 +88,17 @@ SHORT_PATH_HOSTS = {"suno.com": ("/s/",), "www.suno.com": ("/s/",), "www.tiktok.
 _META_REFRESH = re.compile(r"""<meta[^>]+http-equiv=["']?refresh["']?[^>]+content=["'][^"']*?url=([^"'>\s]+)""", re.I)
 
 
+def _remote_short_hosts() -> tuple[set, dict]:
+    """Extra short-link hosts from the online config's site rules (no new Swale needed)."""
+    try:
+        from swale.core import remote
+        r = remote.site_rules()
+        return ({str(h).lower() for h in r.get("short_hosts") or []},
+                {str(k).lower(): tuple(v) for k, v in (r.get("short_path_hosts") or {}).items() if isinstance(v, list)})
+    except Exception:  # noqa: BLE001
+        return set(), {}
+
+
 def _host_path(url: str) -> tuple[str, str]:
     from urllib.parse import urlsplit
     u = urlsplit(url)
@@ -100,11 +111,12 @@ def is_short_link(url: str) -> bool:
         return False
     host, path = _host_path(url)
     h = host[4:] if host.startswith("www.") else host
-    if h in SHORT_HOSTS or host in SHORT_HOSTS:
+    extra, extra_paths = _remote_short_hosts()
+    if h in SHORT_HOSTS or host in SHORT_HOSTS or h in extra or host in extra:
         return path not in ("", "/")
     if host == "www.reddit.com" and "/s/" in path:          # reddit share links: /r/<sub>/s/<id>
         return True
-    for prefix in SHORT_PATH_HOSTS.get(host, ()):
+    for prefix in [*SHORT_PATH_HOSTS.get(host, ()), *extra_paths.get(host, ())]:
         if path.startswith(prefix) and prefix != "/r/":
             return True
     # generic: a very short domain with one short path part (e.g. "xy.zz/AbC123")
@@ -119,10 +131,21 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def resolve_short_link(url: str, timeout: float = 12, hops: int = 8, opener=None) -> str:
+_JS_LOCATION = re.compile(r"""(?:window\.)?location(?:\.href)?\s*(?:=|\.replace\(|\.assign\()\s*["']([^"']+)["']""")
+
+
+def follow_redirects(url: str, timeout: float = 12, hops: int = 8, opener=None) -> str:
+    """Generic short-link resolving for any address: follow HTTP redirects, a <meta refresh> or a
+    tiny "location = ..." page until a real page answers. Used when yt-dlp doesn't know a link."""
+    return resolve_short_link(url, timeout, hops, opener, any_host=True)
+
+
+def resolve_short_link(url: str, timeout: float = 12, hops: int = 8, opener=None, any_host: bool = False) -> str:
     """Follow a short link's redirects to the real page. Returns `url` unchanged when it isn't a
     short link or can't be opened (the downloader then tries the link as it is)."""
-    if not is_short_link(url):
+    if not any_host and not is_short_link(url):
+        return url
+    if not re.match(r"^https?://", url, re.I):
         return url
     op = opener or urllib.request.build_opener(_NoRedirect)
     cur = url
@@ -138,6 +161,10 @@ def resolve_short_link(url: str, timeout: float = 12, hops: int = 8, opener=None
                         m = _META_REFRESH.search(body)
                         if m:
                             loc = m.group(1)
+                        elif len(body) < 4096 and "<video" not in body and "<audio" not in body:
+                            m = _JS_LOCATION.search(body)    # tiny "redirecting..." pages
+                            if m:
+                                loc = m.group(1)
                     if not loc and method == "GET":
                         return cur if cur != url else (r.geturl() or url)
             except urllib.error.HTTPError as e:
@@ -158,7 +185,7 @@ def resolve_short_link(url: str, timeout: float = 12, hops: int = 8, opener=None
         if not re.match(r"^https?://", nxt, re.I) or nxt == cur:
             return cur
         cur = nxt
-        if not is_short_link(cur):
+        if not any_host and not is_short_link(cur):
             return cur
     return cur
 
@@ -167,6 +194,7 @@ def resolve_short_link(url: str, timeout: float = 12, hops: int = 8, opener=None
 class SunoHelper:
     name = "suno"
     label = "Suno"
+    version = 1                       # site plug-in version (an updated plug-in has a higher one)
     API = "https://studio-api.prod.suno.com/api/clip/{id}"
     RIGHTS = "https://studio-api.prod.suno.com/api/mango/rights"
     ENCODED_AUDIO = "https://d2lwuy8qc234o3.cloudfront.net/1/clip/{id}.m4a"
@@ -252,6 +280,7 @@ def fetch_suno_rights(clip_id: str, timeout: float = 30) -> dict:
 class PageMediaHelper:
     name = "page"
     label = "Web page media"
+    version = 1
     META_RE = re.compile(r"<meta\s+[^>]*?(?:property|name)\s*=\s*[\"']([^\"']+)[\"'][^>]*?content\s*=\s*[\"']([^\"']*)[\"']"
                          r"|<meta\s+[^>]*?content\s*=\s*[\"']([^\"']*)[\"'][^>]*?(?:property|name)\s*=\s*[\"']([^\"']+)[\"']",
                          re.I | re.S)
@@ -307,23 +336,39 @@ class PageMediaHelper:
         return info
 
 
-HELPERS = [SunoHelper()]          # tried before yt-dlp
+BUNDLED_HELPERS = [SunoHelper()]  # shipped plug-ins tried before yt-dlp (swale.core.site_plugins)
+HELPERS = BUNDLED_HELPERS         # older name
 FALLBACK = PageMediaHelper()      # tried after yt-dlp says "Unsupported URL"
 
 
 def helper_for(url: str) -> str:
-    """Name of a native helper that should handle `url` instead of yt-dlp ('' = use yt-dlp)."""
-    for h in HELPERS:
-        if h.matches(url):
-            return h.name
+    """Name of a site plug-in that should try `url` before yt-dlp ('' = use yt-dlp).
+    Updated plug-ins (signed, <data>/swale/sites) replace the shipped ones; switched-off ones are skipped."""
+    try:
+        from swale.core import site_plugins
+        cands = site_plugins.first_try()
+    except Exception:  # noqa: BLE001 - plug-in trouble: the shipped helpers
+        cands = list(BUNDLED_HELPERS)
+    for h in cands:
+        try:
+            if h.matches(url):
+                return h.name
+        except Exception:  # noqa: BLE001
+            continue
     return ""
 
 
 def get_helper(name: str):
-    for h in [*HELPERS, FALLBACK]:
-        if h.name == name:
-            return h
-    raise KeyError(name)
+    try:
+        from swale.core import site_plugins
+        return site_plugins.helper(name)
+    except KeyError:
+        raise
+    except Exception:  # noqa: BLE001
+        for h in [*BUNDLED_HELPERS, FALLBACK]:
+            if h.name == name:
+                return h
+        raise KeyError(name) from None
 
 
 def _ext_of(url: str) -> str:
@@ -486,6 +531,9 @@ def run_helper(name: str, url: str, out_dir: str | Path, kind: str = "audio", qu
     from swale.core.tagger import tag_file
     helper = get_helper(name)
     log = log or (lambda m: None)
+    own_run = getattr(helper, "run", None)
+    if callable(own_run):                 # an updated plug-in that downloads in its own way
+        return own_run(url, out_dir, kind, quality, progress=progress, log=log, cancel=cancel)
     info = helper.resolve(url, fetch=fetch)
     log(f"[{helper.label}] {info.title}" + (f" - {info.artist}" if info.artist else ""))
     out_dir = Path(out_dir).expanduser()

@@ -84,6 +84,8 @@ class QueueItem:
     video_id: str = ""
     extractor: str = ""
     helper: str = ""                # site helper used instead of yt-dlp ("" | suno | page)
+    plugin_tried: str = ""          # a site plug-in that couldn't get it (then yt-dlp, then the page)
+    redirected_from: str = ""       # the link before Swale followed its redirects (generic short links)
     from_playlist: bool = False
     playlist_size: int = 0
     fresh: bool = False             # added by hand: ignore the archive, never overwrite (0.5)
@@ -317,6 +319,14 @@ def build_command(ytdlp: str, item: QueueItem) -> list[str]:
     return cmd
 
 
+def site_plugins_message(url: str) -> str:
+    try:
+        from swale.core import site_plugins
+        return site_plugins.switched_off_message(url)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 class QueueManager(QObject):
     changed = Signal()                 # list structure changed
     item_updated = Signal(str)         # item id
@@ -327,6 +337,7 @@ class QueueManager(QObject):
 
     def __init__(self, settings, ytdlp_resolver: Callable[[], str | None], parent=None):
         super().__init__(parent)
+        self._helper_error = ""
         self.settings = settings
         self._resolve = ytdlp_resolver
         self.path = config_dir() / "queue.json"
@@ -648,8 +659,21 @@ class QueueManager(QObject):
                                   f"{c.get(RATE_LIMITED, 0)} rate-limited.")
 
     def _download(self, item: QueueItem) -> bool:
-        if item.helper:
+        if item.helper == "page":
             return self._download_helper(item)
+        if item.helper:
+            # A site plug-in is only the first try: when it can't get the link, yt-dlp and then the
+            # generic page grabber still get their turn.
+            if self._download_helper(item, quiet_fail=True):
+                return True
+            if self._stop.is_set():
+                if item.status == DOWNLOADING:
+                    item.status, item.detail = PAUSED, "Paused"
+                    self.item_updated.emit(item.id)
+                return False
+            item.plugin_tried, item.helper = item.helper, ""
+            self.log.emit(f"The {item.plugin_tried} plug-in couldn't get this link ({self._helper_error}) - "
+                          "trying yt-dlp, then the page itself.")
         ytdlp = self._resolve()
         if not ytdlp:
             item.status = FAILED
@@ -734,6 +758,20 @@ class QueueManager(QObject):
             self.item_updated.emit(item.id)
             return True
         fe = parse_error("\n".join(tail), rc)
+        if fe.category == "unsupported" and not item.helper and not item.redirected_from:
+            # Any link that only forwards somewhere else (a short link from a host Swale doesn't
+            # know yet): follow it and try again with the real page.
+            try:
+                real = site_helpers.follow_redirects(item.url)
+            except Exception:  # noqa: BLE001
+                real = item.url
+            if real and real != item.url:
+                self.log.emit(f"Link {item.url} forwards to {real} - trying that.")
+                item.redirected_from, item.url = item.url, real
+                h = site_helpers.helper_for(real)
+                if h and h != item.plugin_tried:
+                    item.helper = h
+                return self._download(item)
         if fe.category == "unsupported" and not item.helper:
             # yt-dlp doesn't know this site: look for audio/video on the page itself.
             self.log.emit("yt-dlp doesn't support this link - looking for media on the page instead.")
@@ -741,6 +779,13 @@ class QueueManager(QObject):
             if self._download_helper(item, quiet_fail=True):
                 return True
             item.helper = ""
+        if item.plugin_tried:
+            # the plug-in's own explanation says more than yt-dlp's "unsupported URL"
+            off = site_plugins_message(item.url)
+            fe = FriendlyError("helper", "Couldn't download this link",
+                               off or self._helper_error or fe.message,
+                               "Check that the link opens in your browser and is public.", [],
+                               raw="\n".join(tail[-20:]))
         item.status, item.error, item.detail = fe.status, asdict(fe), fe.title
         self.item_updated.emit(item.id)
         self.friendly_error.emit(fe)
@@ -822,6 +867,7 @@ class QueueManager(QObject):
                                                  progress=progress, log=self.log.emit,
                                                  cancel=self._stop.is_set)
         except Exception as e:  # noqa: BLE001
+            self._helper_error = str(e)
             if self._stop.is_set():
                 item.status, item.detail = PAUSED, "Paused"
                 self.item_updated.emit(item.id)
