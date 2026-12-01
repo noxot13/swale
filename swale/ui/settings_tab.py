@@ -9,13 +9,35 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, Q
                                QPushButton, QVBoxLayout, QWidget)
 
 from swale import APP_NAME, __version__
-from swale.addons.official.tts import models
 from swale.core.updater import resolve_ytdlp, update_ytdlp
 from swale.platform import playerctl_bundle, shortcuts
 from swale.ui.cards import Card, CardArea, TabHeader, help_label
 from swale.ui.widgets import muted
 
 YTDLP_SRC = [("Auto (newest)", "auto"), ("System copy", "system"), ("Swale's own copy", "managed")]
+
+
+class _TTSModels:
+    """The TTS add-on's model helpers, only once that add-on is on this computer (0.7: add-ons
+    aren't part of the download any more)."""
+
+    def ok(self) -> bool:
+        try:
+            from swale.addons.official import available, load_addon
+            return available("tts") and load_addon("tts")
+        except Exception:  # noqa: BLE001
+            return False
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        import importlib
+        from swale.addons.official import load_addon
+        load_addon("tts")
+        return getattr(importlib.import_module("swale.addons.official.tts.models"), name)
+
+
+models = _TTSModels()
 
 
 def _mb(n: int) -> str:
@@ -29,6 +51,7 @@ class SettingsTab(QWidget):
     ytdlp_changed = Signal()           # yt-dlp source or version changed
     model_dir_changed = Signal(str)
     _ytdlp_done = Signal(str)
+    _online_done = Signal(str)
 
     def __init__(self, settings, status=None, parent=None, desktop: Path | None = None,
                  components: list | None = None, synchronous: bool = False, appimage: bool | None = None):
@@ -42,7 +65,8 @@ class SettingsTab(QWidget):
         self.desktop = desktop             # tests point this at a temp folder
         # Confirmation hook (tests replace it); returns True for "Yes".
         self.confirm = self._confirm_dialog
-        models.bind_settings(settings)
+        if models.ok():
+            models.bind_settings(settings)
         self._build()
         self._wire()
         self.refresh()
@@ -105,8 +129,44 @@ class SettingsTab(QWidget):
         yrow.addStretch(1)
         self.yt_ver = muted("…")
         c.field("yt-dlp", yrow, self.yt_ver)
+        self.chk_yt_auto = QCheckBox("Keep Swale's yt-dlp up to date by itself (checks once a week)")
+        self.chk_yt_auto.setChecked(bool(self.s.get("ytdlp_auto_update", True)))
+        self.chk_yt_auto.setToolTip("Only Swale's own copy is updated. A yt-dlp from your system / package manager "
+                                    "is never touched, and with “System copy” picked nothing is changed.")
+        c.add(self.chk_yt_auto)
         c.add(help_label("Updating yt-dlp fixes most YouTube download hiccups."))
         self.area.add_card(c, 0, 30)
+
+        # Online fixes & tips (0.7): the signed online config, hot-fixes, site plug-ins, overrides
+        c = Card("online", "Online fixes & tips")
+        self.chk_remote = QCheckBox("Use Swale's online list (starter models, graphics cards, tips, fixes)")
+        self.chk_remote.setChecked(bool(self.s.get("remote_config", True)))
+        self.chk_hotfix = QCheckBox("Install small signed fixes by themselves (hot-fixes, site plug-ins)")
+        self.chk_hotfix.setChecked(bool(self.s.get("auto_hotfix", True)))
+        c.add(self.chk_remote)
+        c.add(self.chk_hotfix)
+        self.online_state = muted("")
+        self.online_state.setWordWrap(True)
+        c.add(self.online_state)
+        self.tip = QLabel("")
+        self.tip.setWordWrap(True)
+        self.tip.setOpenExternalLinks(True)
+        c.add(self.tip)
+        orow = QHBoxLayout()
+        self.btn_online_check = QPushButton("Check now")
+        self.btn_hotfix_file = QPushButton("Install fix file…")
+        self.btn_hotfix_file.setToolTip("A swale-hotfix-….zip or a site plug-in zip - Swale checks its signature first.")
+        self.btn_hotfix_remove = QPushButton("Remove hot-fix")
+        self.btn_overrides = QPushButton("Open overrides folder")
+        self.btn_overrides.setToolTip("Your own config.json (changes on top of the online list), snippets.json "
+                                      "(prompt snippets) and notes/*.md (manual pages). Never overwritten by updates.")
+        for b in (self.btn_online_check, self.btn_hotfix_file, self.btn_hotfix_remove, self.btn_overrides):
+            orow.addWidget(b)
+        orow.addStretch(1)
+        c.add_layout(orow)
+        c.add(help_label("Everything here is signed by Swale's key and checked before use; a fix that doesn't "
+                         "start cleanly is removed by itself. Nothing personal is sent - Swale only downloads."))
+        self.area.add_card(c, 1, 45)
 
         # Layout
         c = Card("layout", "Layout")
@@ -135,8 +195,18 @@ class SettingsTab(QWidget):
         self.chk_launcher = QCheckBox(f"Show \u201c{shortcuts.APPIMAGE_NAME}\u201d in the app launcher / start menu")
         self.chk_launcher.setChecked(bool(self.s.get("appimage_launcher", True)))
         c.add(self.chk_launcher)
+        mrow = QHBoxLayout()
+        self.btn_menu_add = QPushButton("Add Swale to app menu")
+        self.btn_menu_add.setToolTip("Puts “Swale (AppImage)” in your app launcher / start menu, pointing at "
+                                     "this AppImage.")
+        self.btn_menu_remove = QPushButton("Remove from app menu")
+        self.menu_state = muted("")
+        mrow.addWidget(self.btn_menu_add)
+        mrow.addWidget(self.btn_menu_remove)
+        mrow.addWidget(self.menu_state, 1)
+        c.add_layout(mrow)
         c.add(help_label("Swale adds its own launcher entry the first time the AppImage runs and keeps it "
-                         "pointing at the AppImage if you move it. Untick to remove the entry."))
+                         "pointing at the AppImage if you move it. Remove it here (or untick) and it stays away."))
         self.chk_playerctl = QCheckBox("Install the bundled playerctl (track names for recordings)")
         self.chk_playerctl.setChecked(bool(self.s.get("playerctl_bundled", False)))
         c.add(self.chk_playerctl)
@@ -164,7 +234,7 @@ class SettingsTab(QWidget):
         mrow.addStretch(1)
         c.add_layout(mrow)
         c.add(help_label("Swale reuses Kokoro files already on this computer (kokoro-v1.0.onnx + "
-                         f"voices-v1.0.bin) instead of downloading {models.SIZE_TEXT} again."))
+                         "voices-v1.0.bin) instead of downloading ~335 MB again."))
         self.area.add_card(c, 0, 70)
 
     def reset_all_layouts(self) -> int:
@@ -187,6 +257,16 @@ class SettingsTab(QWidget):
         self.btn_model_delete.clicked.connect(lambda: self.delete_local_duplicate())
         self.components.changed.connect(self._component_changed)
         self.chk_launcher.toggled.connect(self.set_appimage_launcher)
+        self.btn_menu_add.clicked.connect(lambda: self.app_menu(True))
+        self.chk_yt_auto.toggled.connect(lambda on: (self.s.set("ytdlp_auto_update", bool(on)), self.s.save()))
+        self.chk_remote.toggled.connect(self.set_remote)
+        self.chk_hotfix.toggled.connect(lambda on: (self.s.set("auto_hotfix", bool(on)), self.s.save()))
+        self.btn_online_check.clicked.connect(lambda: self.check_online())
+        self.btn_hotfix_file.clicked.connect(lambda: self.install_fix_file())
+        self.btn_hotfix_remove.clicked.connect(self.remove_hotfix)
+        self.btn_overrides.clicked.connect(self.open_overrides)
+        self._online_done.connect(self._on_online_done)
+        self.btn_menu_remove.clicked.connect(lambda: self.app_menu(False))
         self.chk_playerctl.toggled.connect(self.set_playerctl_bundled)
 
     def _msg(self, text: str) -> None:
@@ -194,6 +274,9 @@ class SettingsTab(QWidget):
             self.status.showMessage(text, 8000)
 
     def refresh(self) -> None:
+        self.refresh_online()
+        if self.is_appimage:
+            self.refresh_app_menu()
         self.refresh_shortcut()
         self.refresh_history()
         self.refresh_model()
@@ -264,6 +347,7 @@ class SettingsTab(QWidget):
 
     def set_appimage_launcher(self, on: bool) -> None:
         self.s.set("appimage_launcher", bool(on))
+        self.s.save()
         try:
             if on:
                 path = shortcuts.register_appimage_launcher()
@@ -273,6 +357,138 @@ class SettingsTab(QWidget):
                 self._msg("Launcher entry removed.")
         except OSError as e:
             self._msg(f"Couldn't change the launcher entry: {e}")
+        self.refresh_app_menu()
+
+    # ---- online fixes & tips -------------------------------------------------------------------
+    def refresh_online(self) -> None:
+        import time as _t
+        from swale import HOTFIX
+        from swale.core import hotfix, remote
+        try:
+            st = remote.status()
+        except Exception as e:  # noqa: BLE001
+            st = {"source": f"error: {e}"}
+        when = st.get("fetched") or 0
+        lines = [f"List in use: {st.get('source', 'built-in')}"
+                 + (f", issued {str(st.get('issued'))[:10]}" if st.get("issued") else "")
+                 + (f" · last checked {_t.strftime('%Y-%m-%d %H:%M', _t.localtime(when))}" if when else "")]
+        if st.get("error"):
+            lines.append(f"Last check: {st['error']}")
+        h = hotfix.active()
+        if h:
+            state = {"good": "working", "trial": "on trial", "bad": "withdrawn"}.get(h.get("status"), h.get("status"))
+            lines.append(f"Hot-fix {h.get('id')}: {h.get('about', '')} ({state})"
+                         + ("" if HOTFIX else " - active after a restart"))
+        else:
+            lines.append("No hot-fix installed.")
+        try:
+            from swale.core import site_plugins
+            upd = [f"{n} {v}" for n, v in site_plugins.versions().items() if "shipped" not in v]
+        except Exception:  # noqa: BLE001
+            upd = []
+        if upd:
+            lines.append("Updated site plug-ins: " + ", ".join(upd))
+        self.online_state.setText("\n".join(lines))
+        self.btn_hotfix_remove.setEnabled(bool(h))
+        tips = remote.tips() if hasattr(remote, "tips") else []
+        if tips:
+            import random
+            t = random.choice(tips)
+            self.tip.setText("Tip: " + (t.get("text", "") if isinstance(t, dict) else str(t)))
+        else:
+            self.tip.setText("")
+
+    def set_remote(self, on: bool) -> None:
+        from swale.core import remote
+        self.s.set("remote_config", bool(on))
+        self.s.save()
+        remote.set_enabled(bool(on))
+        self.refresh_online()
+
+    def check_online(self, wait: bool = False) -> None:
+        """Fetch the online list now (+ install listed fixes when allowed)."""
+        self.btn_online_check.setEnabled(False)
+        self.online_state.setText("Checking…")
+
+        def work():
+            from swale.core import autoupdate, remote
+            try:
+                msg = remote.fetch()
+                remote.config(refresh=True)
+                for m in autoupdate.hotfixes_and_plugins(self.s):
+                    msg += "\n" + m
+            except Exception as e:  # noqa: BLE001
+                msg = f"Couldn't check: {e}"
+            self._online_done.emit(msg)
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        if wait:
+            t.join(60)
+
+    def _on_online_done(self, msg: str) -> None:
+        self.btn_online_check.setEnabled(True)
+        self.refresh_online()
+        self._msg(msg.splitlines()[0] if msg else "")
+        self.online_state.setText(self.online_state.text() + ("\n" + msg if msg else ""))
+
+    def install_fix_file(self, path: str | None = None) -> str:
+        from swale.core import hotfix, site_plugins
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self, "Install a fix", "", "Swale fixes (*.zip)")
+            if not path:
+                return ""
+        try:
+            if Path(path).name.startswith("swale-hotfix-"):
+                man = hotfix.install(path)
+                msg = f"Hot-fix {man['id']} installed - restart Swale to use it."
+            else:
+                man = site_plugins.install(path)
+                msg = f"Site plug-in {man.get('name')} {man.get('version')} installed."
+        except Exception as e:  # noqa: BLE001
+            msg = f"Not installed: {e}"
+        self._msg(msg)
+        self.refresh_online()
+        self.online_state.setText(self.online_state.text() + "\n" + msg)
+        return msg
+
+    def remove_hotfix(self) -> None:
+        from swale.core import hotfix
+        try:
+            self._msg(hotfix.remove())
+        except Exception as e:  # noqa: BLE001
+            self._msg(str(e))
+        self.refresh_online()
+
+    def open_overrides(self) -> None:
+        from swale.paths import overrides_dir
+        from swale.ui.widgets import open_folder
+        d = overrides_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        readme = d / "README.txt"
+        if not readme.exists():
+            readme.write_text(
+                "Swale overrides - your own settings that updates never overwrite.\n\n"
+                "config.json   - changes on top of Swale's online list, e.g.\n"
+                '                {"tips": [], "features": {"site:suno": false}}\n'
+                "snippets.json - your own prompt snippets for AI Images:\n"
+                '                [{"name": "My look", "kind": "prompt", "text": ", soft light"}]\n'
+                "notes/*.md    - your own manual pages (a file named like one of Swale's pages,\n"
+                "                e.g. 20-downloader.md, replaces it).\n",
+                encoding="utf-8")
+        open_folder(str(d))
+
+    def app_menu(self, add: bool) -> None:
+        """AppImage only: the Add / Remove app-menu buttons (same as the checkbox)."""
+        if self.chk_launcher.isChecked() == add:
+            self.set_appimage_launcher(add)          # e.g. entry deleted by hand: write it again
+        else:
+            self.chk_launcher.setChecked(add)        # -> set_appimage_launcher
+
+    def refresh_app_menu(self) -> None:
+        on = shortcuts.appimage_launcher_registered()
+        self.menu_state.setText(f"In the app menu ({shortcuts.appimage_entry_path()})" if on else "Not in the app menu.")
+        self.btn_menu_add.setEnabled(not on)
+        self.btn_menu_remove.setEnabled(on)
 
     def set_playerctl_bundled(self, on: bool) -> None:
         self.s.set("playerctl_bundled", bool(on))
@@ -329,6 +545,17 @@ class SettingsTab(QWidget):
 
     # ---- Kokoro model ------------------------------------------------------------------
     def refresh_model(self) -> None:
+        if not models.ok():
+            self.model_path.setText("Model folder: -")
+            self.model_state.setText("Install TTS & Ambience from the Add-ons tab first - existing model files on "
+                                     "this computer are found and reused automatically.")
+            self.dup = None
+            for b in (self.btn_model_browse, self.btn_model_detect, self.btn_model_delete):
+                b.setEnabled(False)
+            return
+        models.bind_settings(self.s)
+        self.btn_model_browse.setEnabled(True)
+        self.btn_model_detect.setEnabled(True)
         d = models.active_dir()
         ready = models.is_valid_dir(d)
         own = models.same_dir(d, models.local_dir())
@@ -399,7 +626,7 @@ class SettingsTab(QWidget):
 
     def delete_local_duplicate(self) -> int:
         """Ask (Yes/No), then delete only Swale's own model files. Returns bytes freed."""
-        dup = models.duplicate_info()
+        dup = models.duplicate_info() if models.ok() else None
         if dup is None:
             self.refresh_model()
             return 0

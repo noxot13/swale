@@ -163,7 +163,21 @@ def _create_windows(desktop: Path) -> Path:
                        capture_output=True, text=True, timeout=30, **popen_flags())
     if r.returncode != 0 or not path.exists():
         raise OSError(r.stderr.strip() or "PowerShell could not create the shortcut.")
+    stamp_aumid(path)
     return path
+
+
+def stamp_aumid(lnk: Path) -> bool:
+    """Windows installer build: give the shortcut Swale's AppUserModelID (Swale.exe --set-aumid), so
+    the taskbar shows the running window under this icon. Harmless when it can't."""
+    exe = os.environ.get("SWALE_EXE", "")
+    if sys.platform != "win32" or not exe or not Path(exe).exists():
+        return False
+    try:
+        r = subprocess.run([exe, "--set-aumid", str(lnk)], capture_output=True, timeout=20, **popen_flags())
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 # ---- AppImage: app-launcher entry ---------------------------------------------------------

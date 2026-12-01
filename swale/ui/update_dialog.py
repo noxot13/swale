@@ -127,7 +127,7 @@ class UpdateDialog(QDialog):
             if info.core_asset:
                 from swale.core.components import human_size
                 self.use_core = True
-                self.btn_update.setText(f"Download & install ({human_size(info.core_size)})")
+                self.btn_update.setText(f"Download && install ({human_size(info.core_size)})")
                 self.btn_full.show()
                 self._set_note("Small update: only Swale's own code is downloaded - Python, Qt and the "
                                "bundled tools you already have stay as they are. Restart Swale afterwards.")
@@ -151,7 +151,7 @@ class UpdateDialog(QDialog):
     def _download_full(self) -> None:
         self.use_core = False
         self.btn_full.hide()
-        self.btn_update.setText("Download & install")
+        self.btn_update.setText("Download && install")
         self._download()
 
     def _download(self) -> None:

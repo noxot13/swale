@@ -258,6 +258,8 @@ Section "Swale" SecMain
   WriteUninstaller "$INSTDIR\Uninstall Swale.exe"
 
   CreateShortcut "$SMPROGRAMS\Swale.lnk" "$INSTDIR\Swale.exe" "" "$INSTDIR\swale.ico" 0 SW_SHOWNORMAL "" "Swale media toolkit"
+  ; the taskbar groups Swale's window with this icon only when both carry the same AppUserModelID
+  nsExec::Exec '"$INSTDIR\Swale.exe" --set-aumid "$SMPROGRAMS\Swale.lnk"'
   ${If} $WantDesktop == 1
     ; exactly one Desktop shortcut: drop a copy on the other Desktop first (e.g. one an older
     ; Swale made on your own Desktop, when this is an all-users install)
@@ -266,6 +268,7 @@ Section "Swale" SecMain
       Delete "$DESKTOP\Swale.lnk"
       SetShellVarContext all
       CreateShortcut "$DESKTOP\Swale.lnk" "$INSTDIR\Swale.exe" "" "$INSTDIR\swale.ico" 0 SW_SHOWNORMAL "" "Swale media toolkit"
+      nsExec::Exec '"$INSTDIR\Swale.exe" --set-aumid "$DESKTOP\Swale.lnk"'
     ${Else}
       SetShellVarContext all
       StrCpy $9 "$DESKTOP\Swale.lnk"
@@ -275,6 +278,7 @@ Section "Swale" SecMain
       ${EndIf}
       ${IfNot} ${FileExists} "$9"
         CreateShortcut "$DESKTOP\Swale.lnk" "$INSTDIR\Swale.exe" "" "$INSTDIR\swale.ico" 0 SW_SHOWNORMAL "" "Swale media toolkit"
+        nsExec::Exec '"$INSTDIR\Swale.exe" --set-aumid "$DESKTOP\Swale.lnk"'
       ${EndIf}
     ${EndIf}
   ${EndIf}

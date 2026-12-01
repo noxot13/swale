@@ -103,6 +103,16 @@ class DownloaderTab(QWidget):
         self.urls.setFixedHeight(84)
         c.field("Links to download", self.urls, "Short links (t.co, youtu.be, bit.ly, vm.tiktok.com …) work too - "
                 "Swale opens them first to find the real page.", max_width=None)
+        # Paste / Download sit right under the links box (0.7): the first thing you reach for
+        paste = QPushButton("Paste")
+        self.btn_paste = paste
+        self.go = primary("Download")
+        grow = QHBoxLayout()
+        grow.addStretch(1)
+        grow.addWidget(paste)
+        grow.addWidget(self.go)
+        c.add_layout(grow)
+        paste.clicked.connect(self._paste)
         self.rb_audio = QRadioButton("Audio")
         self.rb_video = QRadioButton("Video")
         grp = QButtonGroup(self)
@@ -134,14 +144,6 @@ class DownloaderTab(QWidget):
         for f in (self.quality_field, self.container_field, self.fps_field):
             frow.addWidget(f, 1)
         c.add_layout(frow)
-        paste = QPushButton("Paste")
-        self.go = primary("Download")
-        grow = QHBoxLayout()
-        grow.addStretch(1)
-        grow.addWidget(paste)
-        grow.addWidget(self.go)
-        c.add_layout(grow)
-        paste.clicked.connect(self._paste)
 
         # Advanced
         adv = QWidget()
@@ -164,12 +166,19 @@ class DownloaderTab(QWidget):
         self.ff_state = QLabel("")
         self.ff_state.setObjectName("muted")
         self.cookies.setMaximumWidth(260)
+        self.cookies_label = QLabel("Browser cookies")
+        self.cookies_label.setStyleSheet("font-weight: 600;")
+        self.cookies_label.setBuddy(self.cookies)
+        cookie_row.addWidget(self.cookies_label)          # the label sits beside its dropdown (0.7)
         cookie_row.addWidget(self.cookies, 1)
         cookie_row.addWidget(self.btn_ff_login)
         cookie_row.addWidget(self.btn_ff_forget)
         cookie_row.addWidget(self.ff_state, 1)
-        al.addWidget(Field("Browser cookies", cookie_row, "Helps with rate limits, age-restricted and "
-                           "members-only videos.", max_width=None))
+        al.addLayout(cookie_row)
+        ch = QLabel("Helps with rate limits, age-restricted and members-only videos.")
+        ch.setObjectName("muted")
+        ch.setWordWrap(True)
+        al.addWidget(ch)
         self.subs = QCheckBox("Download subtitles (English, embedded in videos)")
         self.subs.setChecked(bool(self.s.get("dl_subtitles")))
         self.auto_subs = QCheckBox("Use auto-generated captions when a video has no subtitles")

@@ -5,6 +5,9 @@
  * with <dir>\bin first on PATH (yt-dlp finds ffmpeg + deno there), SWALE_BIN and
  * SWALE_EXE set for Swale (desktop shortcut, tool lookup). No console window.
  * "Swale.exe --debug ..." uses python.exe in a console instead (same as Swale-debug.bat).
+ * "Swale.exe --set-aumid <file.lnk>" stamps Swale's AppUserModelID on a shortcut (used by the
+ * installer and by Swale's own "Create desktop shortcut"), so the taskbar groups the running
+ * window with its pinned / Start-menu icon instead of showing a second, generic Python icon.
  * Waits for Swale and returns its exit code.
  */
 #define WIN32_LEAN_AND_MEAN
@@ -16,6 +19,51 @@
 #endif
 #include <windows.h>
 #include <wchar.h>
+#include <objbase.h>
+#include <shobjidl.h>
+#include <propsys.h>
+#include <propvarutil.h>
+
+#define SWALE_AUMID L"Swale.MediaToolkit"     /* same as swale/platform/windows.py */
+
+/* PKEY_AppUserModel_ID = {9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}, 5 */
+static const PROPERTYKEY SWALE_PKEY_AUMID = {
+    {0x9F4C2855, 0x9F79, 0x4B39, {0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3}}, 5};
+
+/* Write the AppUserModelID into an existing .lnk. Returns 0 on success. */
+static int set_aumid(const wchar_t *lnk) {
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    if (FAILED(hr)) return 2;
+    int rc = 3;
+    IShellLinkW *sl = NULL;
+    if (SUCCEEDED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&sl))) {
+        IPersistFile *pf = NULL;
+        if (SUCCEEDED(sl->lpVtbl->QueryInterface(sl, &IID_IPersistFile, (void **)&pf))) {
+            if (SUCCEEDED(pf->lpVtbl->Load(pf, lnk, STGM_READWRITE))) {
+                IPropertyStore *ps = NULL;
+                if (SUCCEEDED(sl->lpVtbl->QueryInterface(sl, &IID_IPropertyStore, (void **)&ps))) {
+                    PROPVARIANT pv;
+                    PropVariantInit(&pv);
+                    pv.vt = VT_LPWSTR;
+                    pv.pwszVal = (LPWSTR)CoTaskMemAlloc((wcslen(SWALE_AUMID) + 1) * sizeof(wchar_t));
+                    if (pv.pwszVal) {
+                        wcscpy(pv.pwszVal, SWALE_AUMID);
+                        if (SUCCEEDED(ps->lpVtbl->SetValue(ps, &SWALE_PKEY_AUMID, &pv)) &&
+                            SUCCEEDED(ps->lpVtbl->Commit(ps)) &&
+                            SUCCEEDED(pf->lpVtbl->Save(pf, lnk, TRUE)))
+                            rc = 0;
+                        CoTaskMemFree(pv.pwszVal);
+                    }
+                    ps->lpVtbl->Release(ps);
+                }
+            }
+            pf->lpVtbl->Release(pf);
+        }
+        sl->lpVtbl->Release(sl);
+    }
+    CoUninitialize();
+    return rc;
+}
 
 #define BIG 32768
 
@@ -51,6 +99,18 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE hp, PWSTR cmdline, int show) {
     if (slash) *slash = 0;
 
     const wchar_t *args = skip_arg0(GetCommandLineW());
+    if (wcsncmp(args, L"--set-aumid ", 12) == 0) {
+        static wchar_t lnk[BIG];
+        const wchar_t *p = args + 12;
+        while (*p == L' ') p++;
+        wcsncpy(lnk, *p == L'"' ? p + 1 : p, BIG - 1);
+        lnk[BIG - 1] = 0;
+        size_t len = wcslen(lnk);
+        while (len && (lnk[len - 1] == L'"' || lnk[len - 1] == L' ')) lnk[--len] = 0;
+        return set_aumid(lnk);
+    }
+    /* the launcher has no window, but keep the same identity for anything it shows (errors) */
+    SetCurrentProcessExplicitAppUserModelID(SWALE_AUMID);
     int debug = 0;
     if (wcsncmp(args, L"--debug", 7) == 0 && (args[7] == 0 || args[7] == L' ')) {
         debug = 1;

@@ -16,7 +16,6 @@ from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QListW
 from swale import APP_ID, APP_NAME, __version__
 from swale.addons import AddonContext, discover_addons
 from swale.addons.official import OfficialAddon
-from swale.addons.official.tts import models as tts_models
 from swale.paths import assets_dir
 from swale.platform import shortcuts
 from swale.platform.pkg import install_hint
@@ -77,7 +76,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
 
         self.pages: list[_Page] = []
-        tts_models.bind_settings(self.s)
+        self._bind_tts_settings()
         self.ctx = AddonContext(settings=self.s, window=self,
                                 log=lambda m: self.status.showMessage(str(m), 8000))
         self.downloader = DownloaderTab(self.s, self.status)
@@ -229,7 +228,23 @@ class MainWindow(QMainWindow):
             msg = traceback.format_exc(limit=2).strip().splitlines()[-1]
             self.status.showMessage(f"{addon.name} couldn't start: {msg}", 12000)
 
+    def _bind_tts_settings(self) -> None:
+        """TTS keeps its model folder in Swale's settings; only once that add-on is here."""
+        try:
+            from swale.addons.official import available, load_addon
+            if available("tts") and load_addon("tts"):
+                from swale.addons.official.tts import models as tts_models
+                tts_models.bind_settings(self.s)
+        except Exception:  # noqa: BLE001
+            pass
+
     def _on_addon_installed(self, addon: OfficialAddon) -> None:
+        if addon.id == "tts":
+            self._bind_tts_settings()
+            try:
+                self.settings_tab.refresh_model()
+            except Exception:  # noqa: BLE001
+                pass
         if addon.id not in self.official_tabs:
             self._add_official(addon)
         self.status.showMessage(f"{addon.name} installed - it's in the sidebar now.", 8000)
@@ -275,6 +290,8 @@ class MainWindow(QMainWindow):
         self.shortcut_box = box
         box.open()  # window-modal sheet, doesn't block the app
 
+    _bg_note = Signal(str)
+
     def _core_housekeeping(self) -> None:
         """Small core updates: confirm this start worked, tidy up, report a skipped update."""
         try:   # backups of add-on / Kokoro updates that have worked for a while
@@ -282,6 +299,36 @@ class MainWindow(QMainWindow):
             threading.Thread(target=prune_proven_backups, daemon=True).start()
         except Exception:  # noqa: BLE001
             pass
+        notes: list[str] = []
+        try:   # add-on copies: outdated / withdrawn ones, extra backups
+            from swale.addons.official import housekeeping as addon_housekeeping
+            notes += addon_housekeeping()
+        except Exception:  # noqa: BLE001
+            pass
+        try:   # hot-fix: drop other versions' fixes; a start that worked confirms the running one
+            from swale import HOTFIX, HOTFIX_FAILED
+            from swale.core import hotfix
+            hotfix.housekeeping()
+            if HOTFIX_FAILED:
+                notes.append(HOTFIX_FAILED)
+            if HOTFIX:
+                QTimer.singleShot(60_000, hotfix.mark_good)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            from swale.core import remote
+            remote.set_enabled(bool(self.s.get("remote_config", True)))
+            msg = remote.update_message()
+            if msg:
+                notes.append(msg["text"] + (f"  {msg['url']}" if msg.get("url") else ""))
+        except Exception:  # noqa: BLE001
+            pass
+        self._bg_note.connect(self._on_bg_note)
+        if not (os.environ.get("SWALE_NO_AUTOUPDATE") or os.environ.get("SWALE_NO_FIRST_RUN")):
+            from swale.core import autoupdate
+            QTimer.singleShot(4000, lambda: autoupdate.start(self.s, self._bg_note.emit))
+        for i, n in enumerate(notes):
+            QTimer.singleShot(2500 + 9000 * i, lambda n=n: self.status.showMessage(n, 15000))
         try:
             from swale.core import core_update
             note = core_update.housekeeping()
@@ -291,6 +338,19 @@ class MainWindow(QMainWindow):
             return
         if note:
             QTimer.singleShot(1500, lambda: self.status.showMessage(note, 20000))
+
+    def _on_bg_note(self, msg: str) -> None:
+        """A message from the background updates (yt-dlp, hot-fix, add-on restored)."""
+        self.status.showMessage(msg, 15000)
+        try:
+            self.downloader.raw.append("[updates] " + msg)
+        except Exception:  # noqa: BLE001
+            pass
+        if msg.startswith("yt-dlp"):
+            self.downloader.invalidate_ytdlp()
+            self.settings_tab.refresh_ytdlp_label()
+        for a in self.addons_tab.sync_loaded():
+            self._on_addon_installed(a)
 
     def sync_appimage_launcher(self):
         """AppImage: keep 'Swale (AppImage)' in the app launcher, with the current path."""

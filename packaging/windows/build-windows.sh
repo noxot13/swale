@@ -140,7 +140,7 @@ IFS=. read -r V1 V2 V3 <<<"$VERSION"
 sed -e "s/@V1@/${V1:-0}/g; s/@V2@/${V2:-0}/g; s/@V3@/${V3:-0}/g; s/@VERSION@/$VERSION/g" "$HERE/swale.rc" > "$L/swale.rc"
 (cd "$L" && x86_64-w64-mingw32-windres swale.rc -O coff -o res.o)
 x86_64-w64-mingw32-gcc -O2 -s -municode -mwindows -Wall -Wl,--no-insert-timestamp \
-    -o "$STAGE/Swale.exe" "$HERE/launcher.c" "$L/res.o"
+    -o "$STAGE/Swale.exe" "$HERE/launcher.c" "$L/res.o" -lole32 -luuid -lshell32
 install -m644 "$HERE/Swale-debug.bat" "$STAGE/Swale-debug.bat"
 install -m644 "$REPO/swale/assets/swale.ico" "$STAGE/swale.ico"
 sed 's/$/\r/' "$REPO/LICENSE" > "$STAGE/LICENSE.txt"
