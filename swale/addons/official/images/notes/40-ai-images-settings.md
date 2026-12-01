@@ -30,3 +30,7 @@ summary: Every setting explained, plus troubleshooting
 - **Pictures look washed out (Checkpoint):** pick a VAE file, such as *sdxl_vae*, instead of the built-in one.
 - **Weird or broken pictures:** check that the LoRAs match the base model (SDXL / Pony / Illustrious LoRAs don't work on SD 1.5) and that the size suits the model.
 - **Where's ComfyUI's own editor?** Click **Open ComfyUI in browser** while the engine runs.
+
+## Live preview {#ai-images-live-preview}
+
+**Live preview while it works** (under Generate) shows a small, rough picture of each step, so you can cancel early if it's going wrong. It uses ComfyUI's `--preview-method auto`, so switching it on takes effect the next time the image engine starts. With your own ComfyUI, previews only show if it isn't started with a different preview method.

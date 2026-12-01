@@ -107,9 +107,30 @@ def mask_has_paint(m) -> bool:
     return False
 
 
+def parse_preview(frame: bytes) -> bytes | None:
+    """A ComfyUI binary websocket frame -> the preview picture's bytes (JPEG / PNG), or None.
+
+    Layout: 4 bytes event (big-endian; 1 = preview image, 4 = preview image with metadata), then
+    for 1: 4 bytes image type + the picture; for 4: 4 bytes metadata length + JSON + the picture."""
+    import struct
+    if not isinstance(frame, (bytes, bytearray)) or len(frame) < 8:
+        return None
+    ev = struct.unpack(">I", frame[:4])[0]
+    if ev == 1:
+        data = bytes(frame[8:])
+    elif ev == 4:
+        n = struct.unpack(">I", frame[4:8])[0]
+        data = bytes(frame[8 + n:])
+    else:
+        return None
+    if data[:3] == b"\xff\xd8\xff" or data[:8] == b"\x89PNG\r\n\x1a\n":
+        return data
+    return None
+
+
 def run(client: ComfyClient, settings: dict, info: dict, out_dir: Path, prefix: str,
         progress: Callable[[float, str], None], on_image: Callable[[Result], None],
-        cancel: threading.Event) -> list[Result]:
+        cancel: threading.Event, on_preview: Callable[[bytes], None] | None = None) -> list[Result]:
     s = wf.normalize(settings)
     runs = max(1, int(s.get("runs", 1)))
     seed0 = wf.new_seed() if s.get("random_seed", True) else int(s.get("seed", 0))
@@ -140,7 +161,7 @@ def run(client: ComfyClient, settings: dict, info: dict, out_dir: Path, prefix: 
                     raise GenerateError(msg, wf.hint_for(msg, s["type"])) from None
                 raise GenerateError(str(e)) from None
             label = f"Picture set {r + 1} of {runs}: " if runs > 1 else ""
-            outputs = _follow(client, pid, s, progress, cancel, label, r, runs)
+            outputs = _follow(client, pid, s, progress, cancel, label, r, runs, on_preview)
             snap = copy.deepcopy(s)
             snap["seed"] = seed
             snap["random_seed"] = False
@@ -165,7 +186,7 @@ def run(client: ComfyClient, settings: dict, info: dict, out_dir: Path, prefix: 
 
 
 def _follow(client: ComfyClient, pid: str, s: dict, progress, cancel: threading.Event, label: str,
-            r: int, runs: int) -> list[dict]:
+            r: int, runs: int, on_preview=None) -> list[dict]:
     """Wait for one prompt to finish; returns its images ([{filename, subfolder, type}])."""
     images: list[dict] = []
     span = 100.0 / runs
@@ -190,6 +211,10 @@ def _follow(client: ComfyClient, pid: str, s: dict, progress, cancel: threading.
         if ws is not None and not ws.closed:
             ev = ws.recv(0.4)
             if isinstance(ev, bytes):
+                if on_preview is not None:
+                    pic = parse_preview(ev)
+                    if pic:
+                        on_preview(pic)
                 continue
         else:
             time.sleep(0.4)

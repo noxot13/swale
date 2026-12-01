@@ -96,6 +96,11 @@ def pip_groups(choice: gpu.TorchChoice, root: Path) -> list[tuple[list[str], lis
     """One pip run for everything: pip --target can't see packages from an earlier run, so a
     second run would fetch a different torch as a dependency. torch / torchvision / torchaudio are
     pinned to the build from PyTorch's own index; the rest comes from PyPI."""
+    if choice.flavor == "rocm-win":
+        # AMD's index carries torch + its own ROCm runtime; numpy etc. come from PyPI.
+        # torchaudio is left out: ComfyUI runs without it (only its audio nodes need it).
+        return [(gpu.amd_windows_pins(choice) + requirements(root),
+                 ["--index-url", choice.index_url, "--extra-index-url", "https://pypi.org/simple", "--prefer-binary"])]
     pins = [f"{p}=={gpu.wheel_version(choice, p)}" for p in TORCH_PKGS]
     return [(pins + requirements(root), ["--index-url", choice.index_url,
                                          "--extra-index-url", "https://pypi.org/simple", "--prefer-binary"])]
@@ -120,20 +125,67 @@ def install(addon, choice: gpu.TorchChoice, progress, log, cancel: threading.Eve
         log("Python was updated - reinstalling ComfyUI's packages.")
         shutil.rmtree(config.private_pylib(), ignore_errors=True)
     old = addon.pip_groups
+    old_need = addon.pip_need_bytes
     try:
         addon.pip_groups = groups
-        addon._pip_install(log, cancel)
+        # downloads + unpacked wheels side by side: CUDA / ROCm PyTorch is several GB each way
+        addon.pip_need_bytes = {"cpu": 3_000_000_000}.get(choice.flavor.split("-")[0],
+                                                           14_000_000_000 if "rocm" in choice.flavor else 9_000_000_000)
+        addon._pip_install(log, cancel, lambda f, t: progress(10 + 87 * f, t))
     finally:
         addon.pip_groups = old
+        addon.pip_need_bytes = old_need
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_text(config.py_tag())
     from .locate import ComfyInstall
     config.update(install=ComfyInstall(str(root), "", f"Swale's own ComfyUI {tag}", "private").to_dict(),
-                  torch=choice.flavor, comfy_version=tag, mode="private")
+                  torch=choice.flavor, comfy_version=tag, mode="private", env=dict(choice.env or {}),
+                  gfx=choice.gfx, cpu_fallback=False)
     for sub in ("models/checkpoints", "models/diffusion_models", "models/text_encoders", "models/vae",
                 "models/loras", "output", "input", "user", "custom_nodes"):
         (config.private_data() / sub).mkdir(parents=True, exist_ok=True)
+    if choice.flavor != "cpu":
+        progress(97, "Testing the graphics…")
+        ok, why = gpu_test(choice.env)
+        if ok:
+            log(f"Graphics test passed: {why}")
+        else:
+            log(f"Graphics test failed: {why}")
+            config.update(cpu_fallback=True, gpu_test=why)
+            log("Pictures will be made on the processor (slow). Settings in the AI Images tab → Engine "
+                "let you try the graphics again after a driver update.")
     progress(98, "ComfyUI installed")
+
+
+GPU_TEST = ("import torch,sys\n"
+            "ok = torch.cuda.is_available() or (hasattr(torch, 'xpu') and torch.xpu.is_available())\n"
+            "dev = 'cuda' if torch.cuda.is_available() else 'xpu'\n"
+            "assert ok, 'PyTorch sees no graphics card'\n"
+            "x = torch.ones((256, 256), device=dev)\n"
+            "y = (x @ x).sum().item()\n"
+            "assert abs(y - 256 ** 3) < 1, y\n"
+            "name = torch.cuda.get_device_name(0) if dev == 'cuda' else 'Intel XPU'\n"
+            "print('OK', name)\n")
+
+
+def gpu_test(extra_env: dict | None = None, timeout: float = 240) -> tuple[bool, str]:
+    """Run a tiny calculation on the graphics with the private ComfyUI's PyTorch."""
+    import os
+    import subprocess
+    from swale.platform.base import console_python, popen_flags
+    env = dict(os.environ, PYTHONPATH=str(config.private_pylib()), PYTHONNOUSERSITE="1")
+    for k, v in (extra_env or {}).items():
+        if v and k not in os.environ:
+            env[k] = str(v)
+    try:
+        r = subprocess.run([console_python(), "-s", "-c", GPU_TEST], capture_output=True, text=True, env=env,
+                           timeout=timeout, **popen_flags())
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, str(e)
+    out = (r.stdout + r.stderr).strip()
+    if r.returncode == 0 and "OK" in r.stdout:
+        return True, r.stdout.strip().splitlines()[-1][3:]
+    return False, (out.splitlines() or ["no output"])[-1][:300]
 
 
 def python_ok() -> str:

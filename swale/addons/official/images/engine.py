@@ -262,7 +262,7 @@ class ImageEngine:
             for sub in ("models", "output", "input", "user", "custom_nodes", "temp"):
                 (data / sub).mkdir(parents=True, exist_ok=True)
             args += ["--base-directory", str(data)]
-            if cfg.get("torch") == "cpu":
+            if cfg.get("torch") == "cpu" or cfg.get("cpu_fallback"):
                 args.append("--cpu")
             argv = [py, "-s", "-u", *args]
         else:
@@ -270,6 +270,12 @@ class ImageEngine:
             venv = Path(inst.python).parent.parent
             if (venv / "pyvenv.cfg").exists():
                 env["VIRTUAL_ENV"] = str(venv)
+        for k, v in (cfg.get("env") or {}).items():       # e.g. HSA_OVERRIDE_GFX_VERSION for built-in Radeon
+            if v and k not in os.environ:                  # your own setting always wins
+                env[str(k)] = str(v)
+        if cfg.get("live_preview", True) and "--preview-method" not in str(cfg.get("extra_args") or "") \
+                and "--preview-method" not in inst.args:
+            argv += ["--preview-method", "auto"]          # small preview pictures while it works
         extra_yaml = cls.extra_models_yaml()
         if extra_yaml:
             argv += ["--extra-model-paths-config", str(extra_yaml)]

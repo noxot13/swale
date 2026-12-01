@@ -73,6 +73,7 @@ class _Bridge(QObject):
     log = Signal(str)
     dl_progress = Signal(int, int)
     dl_done = Signal(str, str)              # path, error
+    preview = Signal(bytes)                 # live step preview (JPEG / PNG)
 
 
 class FileCombo(QComboBox):
@@ -266,8 +267,14 @@ class ImagesWidget(QWidget):
                                    "extra launch options.")
         self.btn_web = QPushButton("Open ComfyUI in browser")
         self.btn_web.setToolTip("ComfyUI's own node editor, for anything this tab doesn't do.")
+        self.btn_gpu_again = QPushButton("Try the graphics again")
+        self.btn_gpu_again.setToolTip("The graphics test failed when ComfyUI was installed, so pictures are made on "
+                                      "the processor. After a driver update, test again here.")
+        self.btn_gpu_again.hide()
+        self.btn_gpu_again.clicked.connect(self.retry_gpu)
         row.addWidget(self.btn_change)
         row.addWidget(self.btn_web)
+        row.addWidget(self.btn_gpu_again)
         row.addStretch(1)
         c.add_layout(row)
         c.add(help_label("Generate starts the engine by itself when it's stopped; it then keeps running "
@@ -333,6 +340,13 @@ class ImagesWidget(QWidget):
         pl.addWidget(Field("CLIP skip", self.ck_skip, help_label("Skips the text encoder's last layer. Pony and "
                                                                  "Illustrious are made for -2; SDXL and SD 1.5 "
                                                                  "usually use -1.")))
+        self.ck_pred = QComboBox()
+        for v in wf.PREDICTIONS:
+            self.ck_pred.addItem(wf.PREDICTION_LABELS[v], v)
+        self.ck_pred_help = help_label("Most checkpoints are eps. v-prediction models (NoobAI v-pred, some "
+                                       "Illustrious / SD 2 models - usually “vpred” in the name) need v-prediction, "
+                                       "or pictures come out grey / burnt. Auto reads the file name.")
+        pl.addWidget(Field("Prediction", self.ck_pred, self.ck_pred_help))
         self.pages.addWidget(p)
         # diffusion
         p, pl = self._page()
@@ -376,10 +390,19 @@ class ImagesWidget(QWidget):
         row = QHBoxLayout()
         self.btn_refresh = QPushButton("Refresh lists")
         self.btn_refresh.setToolTip("Read the model folders again (after you added or renamed files).")
-        self.lists_note = help_label("")
+        self.btn_getmodels = QPushButton("Get models…")
+        self.btn_getmodels.setToolTip("Download a model from a Civitai / civitai.red / Hugging Face link, or a "
+                                      "starter model that suits your graphics card - into the right folder.")
+        self.show_all = QCheckBox("Show all files")
+        self.show_all.setToolTip("The lists only show files that fit each box (judged by name). Tick to list "
+                                 "every file in the folder.")
+        self.show_all.setChecked(bool(self.s.get("img_show_all_files", False)))
         row.addWidget(self.btn_refresh)
-        row.addWidget(self.lists_note, 1)
+        row.addWidget(self.btn_getmodels)
+        row.addWidget(self.show_all)
         c.add_layout(row)
+        self.lists_note = help_label("")
+        c.add(self.lists_note)
         return c
 
     @staticmethod
@@ -407,6 +430,16 @@ class ImagesWidget(QWidget):
 
     def _card_prompt(self) -> Card:
         c = Card("prompt", "Prompt")
+        from PySide6.QtWidgets import QToolButton
+        self.btn_snippets = QToolButton()
+        self.btn_snippets.setText("Snippets ▾")
+        self.btn_snippets.setToolTip("Add a ready-made piece of prompt (quality tags, a look, a negative prompt). "
+                                     "Your own snippets: put a snippets.json in Swale's overrides folder.")
+        self.btn_snippets.setPopupMode(QToolButton.InstantPopup)
+        self.snip_menu = QMenu(self.btn_snippets)
+        self.snip_menu.aboutToShow.connect(self._fill_snippets)
+        self.btn_snippets.setMenu(self.snip_menu)
+        c.head_widget(self.btn_snippets)
         self.prompt = QPlainTextEdit()
         self.prompt.setPlaceholderText("Describe the picture, e.g. a cosy cabin by a lake at sunrise, mist, "
                                        "soft light, detailed")
@@ -653,7 +686,19 @@ class ImagesWidget(QWidget):
         self.state.setWordWrap(True)
         self.state.setTextInteractionFlags(Qt.TextSelectableByMouse)
         c.add(self.state)
-        c.add(help_label("Ctrl+Enter generates too."))
+        self.preview = QLabel()
+        self.preview.setAlignment(Qt.AlignCenter)
+        self.preview.setFixedHeight(0)
+        c.add(self.preview)
+        prow = QHBoxLayout()
+        self.chk_preview = QCheckBox("Live preview while it works")
+        self.chk_preview.setChecked(bool(config.load().get("live_preview", True)))
+        self.chk_preview.setToolTip("Shows a small, rough picture of each step. Needs the engine to be started "
+                                    "again after switching it on (ComfyUI's --preview-method). Costs a little speed.")
+        prow.addWidget(self.chk_preview)
+        prow.addStretch(1)
+        prow.addWidget(help_label("Ctrl+Enter generates too."))
+        c.add_layout(prow)
         return c
 
     def _card_results(self) -> Card:
@@ -684,6 +729,10 @@ class ImagesWidget(QWidget):
     def _wire(self) -> None:
         self.type.currentIndexChanged.connect(self._type_changed)
         self.btn_refresh.clicked.connect(lambda: self.refresh_lists(force=True))
+        self.btn_getmodels.clicked.connect(lambda: self.open_get_models())
+        self.show_all.toggled.connect(self._show_all_toggled)
+        self.chk_preview.toggled.connect(self._preview_toggled)
+        self.ck_pred.currentIndexChanged.connect(self._update_hints)
         self.btn_change.clicked.connect(self.change_comfy)
         self.btn_web.clicked.connect(self.open_web)
         self.btn_gen.clicked.connect(self.generate)
@@ -716,6 +765,7 @@ class ImagesWidget(QWidget):
             cb.currentIndexChanged.connect(self._model_changed)
         self.df_clip2.currentIndexChanged.connect(self._update_hints)
         self.df_ctype.currentIndexChanged.connect(self._update_hints)
+        self.df_ctype.currentIndexChanged.connect(self._refilter)
         sc = QShortcut(QKeySequence("Ctrl+Return"), self)
         sc.setContext(Qt.WidgetWithChildrenShortcut)
         sc.activated.connect(self.generate)
@@ -733,6 +783,7 @@ class ImagesWidget(QWidget):
         b.log.connect(self.raw.append)
         b.dl_progress.connect(self._dl_progress)
         b.dl_done.connect(self._dl_done)
+        b.preview.connect(self._on_preview)
         self.engine_toggle.changed.connect(self._engine_changed)
 
     # =========================================================================== settings <-> form
@@ -765,6 +816,7 @@ class ImagesWidget(QWidget):
             self.runs.setValue(int(st.get("runs", 1)))
             if t == "checkpoint":
                 self.ck_skip.setCurrentIndex(max(0, self.ck_skip.findData(int(p.get("clip_skip", -2)))))
+                self.ck_pred.setCurrentIndex(max(0, self.ck_pred.findData(p.get("prediction") or "auto")))
             if t == "diffusion":
                 self.df_guid.setValue(float(p.get("guidance", 3.5)))
             self.mode.setCurrentIndex(max(0, self.mode.findData(st.get("mode", "txt2img"))))
@@ -805,30 +857,53 @@ class ImagesWidget(QWidget):
         cb.setCurrentIndex(max(0, cb.findData(current)))
         cb.blockSignals(False)
 
-    def _files(self, folder: str):
-        return wf.file_list(self.info, folder) if self.info else None
+    def _files(self, folder: str, role: str = "", clip_type: str = ""):
+        if not self.info:
+            return None
+        names = wf.diffusion_files(self.info) if folder == "diffusion_models" else wf.file_list(self.info, folder)
+        if role and not self.show_all.isChecked():
+            names = wf.filter_files(names, self.t, role, clip_type)
+        return names
+
+    def _show_all_toggled(self, on: bool) -> None:
+        self.s.set("img_show_all_files", bool(on))
+        self._refilter()
+
+    def _refilter(self, *_):
+        if self._loading:
+            return
+        self.collect()
+        self._loading = True
+        try:
+            self._fill_files()
+        finally:
+            self._loading = False
 
     def _fill_files(self) -> None:
         t = self.t
         p = self.st["per_type"][t]
+        ctype = p.get("clip_type") or "krea2"
         if t == "checkpoint":
-            self.ck_model.fill(self._files("checkpoints"), p["model"])
-            self.ck_vae.fill(self._files("vae"), p.get("vae", ""))
+            self.ck_model.fill(self._files("checkpoints", "model"), p["model"])
+            self.ck_vae.fill(self._files("vae", "vae"), p.get("vae", ""))
         elif t == "diffusion":
-            self.df_model.fill(self._files("diffusion_models"), p["model"])
+            self.df_model.fill(self._files("diffusion_models", "model"), p["model"])
             self._fill_combo(self.df_dtype, self._opts("UNETLoader", "weight_dtype", DTYPES), p.get("weight_dtype") or "default")
-            self.df_clip.fill(self._files("text_encoders"), p.get("clip", ""))
-            self.df_clip2.fill(self._files("text_encoders"), p.get("clip2", ""))
+            self.df_clip.fill(self._files("text_encoders", "clip", ctype), p.get("clip", ""))
+            self.df_clip2.fill(self._files("text_encoders", "clip", ctype), p.get("clip2", ""))
             types = self._opts("CLIPLoader", "type", CLIP_TYPES)
             types = types + [x for x in (wf.combo(self.info, "DualCLIPLoader", "type") or []) if x not in types] \
                 if self.info else types
             self._fill_combo(self.df_ctype, types, p.get("clip_type") or "krea2")
-            self.df_vae.fill(self._files("vae"), p.get("vae", ""))
+            self.df_vae.fill(self._files("vae", "vae", ctype), p.get("vae", ""))
         else:
-            self.an_model.fill(wf.anima_models(self.info) if self.info else None, p["model"],
+            an = wf.anima_models(self.info) if self.info else None
+            if an is not None and not self.show_all.isChecked():
+                an = wf.filter_files(an, "anima", "model")
+            self.an_model.fill(an, p["model"],
                                labels=lambda o: (wf.strip_prefix(o) + "  (in checkpoints)") if o.startswith(wf.CKPT_PREFIX) else o)
-            self.an_clip.fill(self._files("text_encoders"), p.get("clip", ""))
-            self.an_vae.fill(self._files("vae"), p.get("vae", ""))
+            self.an_clip.fill(self._files("text_encoders", "clip"), p.get("clip", ""))
+            self.an_vae.fill(self._files("vae", "vae"), p.get("vae", ""))
         self.hires_up.fill(self._files("upscale_models"), self.st.get("hires_upscaler", ""))
         loras = self._files("loras")
         for row, d in zip(self.lora_rows, p["loras"]):
@@ -869,6 +944,7 @@ class ImagesWidget(QWidget):
         if t == "checkpoint":
             p["model"], p["vae"] = self.ck_model.value(), self.ck_vae.value()
             p["clip_skip"] = int(self.ck_skip.currentData())
+            p["prediction"] = self.ck_pred.currentData() or "auto"
         elif t == "diffusion":
             p["model"], p["clip"], p["clip2"], p["vae"] = (self.df_model.value(), self.df_clip.value(),
                                                            self.df_clip2.value(), self.df_vae.value())
@@ -1026,10 +1102,36 @@ class ImagesWidget(QWidget):
         extra = f" · extra models: {cfg['extra_models']}" if cfg.get("extra_models") else ""
         where = inst.label if os.path.expanduser(inst.label) in (inst.root, str(Path(inst.root))) \
             else f"{inst.label} - {inst.root}"
-        self.where.setText(f"ComfyUI: {where}{extra}")
+        cpu = ""
+        if inst.kind == "private" and cfg.get("cpu_fallback"):
+            cpu = ("\nRunning on the processor: the graphics test failed"
+                   + (f" ({cfg['gpu_test']})" if cfg.get("gpu_test") else "") + ".")
+        elif inst.kind == "private" and (cfg.get("env") or {}).get("HSA_OVERRIDE_GFX_VERSION"):
+            cpu = f"\nBuilt-in AMD graphics, run as {cfg['env']['HSA_OVERRIDE_GFX_VERSION']} (HSA_OVERRIDE_GFX_VERSION)."
+        self.btn_gpu_again.setVisible(inst.kind == "private" and bool(cfg.get("cpu_fallback")))
+        self.where.setText(f"ComfyUI: {where}{extra}{cpu}")
         why = config.problem()
         if why:
             self.where.setText(self.where.text() + f"\n⚠ {why}")
+
+    def retry_gpu(self) -> None:
+        from . import private
+        self.state.setText("Testing the graphics…")
+        self.btn_gpu_again.setEnabled(False)
+
+        def work():
+            ok, why = private.gpu_test(config.load().get("env"))
+            self.b.log.emit(f"[graphics test] {'OK' if ok else 'failed'}: {why}")
+            if ok:
+                config.update(cpu_fallback=False, gpu_test="")
+            QTimer.singleShot(0, self, lambda: self._gpu_tested(ok, why))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _gpu_tested(self, ok: bool, why: str) -> None:
+        self.btn_gpu_again.setEnabled(True)
+        self.state.setText(f"✔ The graphics work ({why}) - restart the image engine to use them." if ok else
+                           f"⚠ Still doesn't work: {why}")
+        self._update_where()
 
     def _engine_start(self, use_existing: int = 0) -> None:
         port, self._use_existing = self._use_existing, 0      # the answer counts for this one start only
@@ -1238,7 +1340,8 @@ class ImagesWidget(QWidget):
                     self.b.missing.emit(miss)
                     return
                 res = generate.run(ImageEngine.client(), settings, info, out, prefix, self.b.progress.emit,
-                                   self.b.image.emit, self.cancel)
+                                   self.b.image.emit, self.cancel,
+                                   self.b.preview.emit if self.chk_preview.isChecked() else None)
                 self._bases_saved = sum(1 for r in res if r.kind == "base")
                 self.b.done.emit(len(res) - self._bases_saved)
             except generate.Cancelled:
@@ -1294,8 +1397,110 @@ class ImagesWidget(QWidget):
         _write_json(gallery_path(), self.gallery)
         self._add_thumb(entry, front=True)
 
+    def _on_preview(self, data: bytes) -> None:
+        if not self.busy or not self.chk_preview.isChecked():
+            return
+        pm = QPixmap()
+        if pm.loadFromData(data):
+            self.preview.setFixedHeight(220)
+            self.preview.setPixmap(pm.scaled(QSize(320, 220), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+    def _hide_preview(self) -> None:
+        self.preview.clear()
+        self.preview.setFixedHeight(0)
+
+    def _preview_toggled(self, on: bool) -> None:
+        config.update(live_preview=bool(on))
+        if not on:
+            self._hide_preview()
+        elif ImageEngine.running():
+            self.state.setText("Live preview is used after the image engine starts again (Stop, then Start).")
+
+    # ---- prompt snippets
+    def snippets(self) -> list[dict]:
+        """Built-in / online snippets, then your own (<overrides>/snippets.json: [{name, text, kind, where}])."""
+        out = []
+        try:
+            from swale.core import remote
+            out += [x for x in (remote.get("snippets", []) or []) if isinstance(x, dict) and x.get("text")]
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            from swale.paths import overrides_dir
+            own = json.loads((overrides_dir() / "snippets.json").read_text(encoding="utf-8"))
+            out += [dict(x, own=True) for x in own if isinstance(x, dict) and x.get("text")]
+        except (OSError, ValueError, TypeError):
+            pass
+        return out
+
+    def _fill_snippets(self) -> None:
+        m = self.snip_menu
+        m.clear()
+        items = self.snippets()
+        for kind, title in (("prompt", "Add to the prompt"), ("negative", "Negative prompt")):
+            group = [x for x in items if (x.get("kind") or "prompt") == kind]
+            if not group:
+                continue
+            m.addSection(title)
+            for x in group:
+                a = m.addAction(("★ " if x.get("own") else "") + str(x.get("name") or x["text"][:30]))
+                a.setToolTip(x["text"])
+                a.triggered.connect(lambda _=False, x=x: self.insert_snippet(x))
+        m.addSeparator()
+        a = m.addAction("Your own snippets…")
+        a.triggered.connect(self._own_snippets)
+
+    def insert_snippet(self, x: dict) -> None:
+        box = self.negative if (x.get("kind") or "prompt") == "negative" else self.prompt
+        cur = box.toPlainText()
+        text = str(x["text"])
+        if text.strip(" ,") and text.strip(" ,") in cur:
+            return                                         # already there
+        if x.get("where") == "start" and box is self.prompt:
+            new = text + cur.lstrip()
+        elif not cur.strip():
+            new = text.lstrip(", ")
+        else:
+            new = cur.rstrip(" ,\n") + ", " + text.lstrip(", ")
+        box.setPlainText(new)
+
+    def _own_snippets(self) -> None:
+        from swale.paths import overrides_dir
+        p = overrides_dir() / "snippets.json"
+        if not p.exists():
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps([{"name": "My style", "kind": "prompt", "text": ", my favourite look"},
+                                     {"name": "My negative", "kind": "negative", "text": "text, logo"}],
+                                    indent=2), encoding="utf-8")
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(p)))
+
+    # ---- get models
+    def open_get_models(self, start_tab: int = 0):
+        from .getmodels_dialog import GetModelsDialog
+        d = GetModelsDialog(self, self.fpaths, start_tab)
+        d.use_model.connect(self.use_model)
+        d.downloaded.connect(lambda: self.refresh_lists())
+        d.show()
+        self._getmodels = d
+        return d
+
+    def use_model(self, t: str, settings: dict) -> None:
+        """Pick a model the Get models window just fetched (with its recommended settings)."""
+        if t not in wf.TYPES:
+            return
+        self.collect()
+        p = self.st["per_type"][t]
+        for k, v in (settings or {}).items():
+            if k in p or k in ("model", "clip", "clip2", "vae", "clip_type", "guidance", "weight_dtype"):
+                p[k] = v
+        self.st["type"] = t
+        self.load_form()
+        self.store_settings()
+        self.state.setText(f"Picked {settings.get('model', '')} - press Generate.")
+
     def _on_done(self, n: int) -> None:
         self._set_busy(False)
+        self._hide_preview()
         self.engine_toggle.refresh()
         b = getattr(self, "_bases_saved", 0)
         extra = f" (+{b} from before the hires pass)" if b else ""
@@ -1310,6 +1515,7 @@ class ImagesWidget(QWidget):
 
     def _on_failed(self, msg: str, hint: str) -> None:
         self._set_busy(False)
+        self._hide_preview()
         self.engine_toggle.refresh()
         if msg == "Cancelled":
             self.state.setText("Cancelled.")
@@ -1346,9 +1552,12 @@ class ImagesWidget(QWidget):
             lines.append(f"<b>{what}{size} is missing:</b> {m['name']}<br>Put it in: <b>{where}</b>{link}")
         self.state.setText(f"⚠ Missing file: {first['name']}")
         acts = []
+        fetchable = [m for m in miss if m.get("url") and m.get("dir")]
+        if len(fetchable) > 1:
+            acts.append((f"Download all {len(fetchable)} for me", lambda: self.download_files(fetchable)))
         if first.get("url"):
             acts.append(("Open download page", lambda: QDesktopServices.openUrl(QUrl(first["url"]))))
-            if first.get("dir"):
+            if first.get("dir") and len(fetchable) <= 1:
                 acts.append(("Download it for me", lambda: self.download_file(first)))
         if first.get("dir"):
             acts.append(("Open folder", lambda: open_folder(first["dir"])))
@@ -1356,6 +1565,39 @@ class ImagesWidget(QWidget):
         self._banner_kind = "missing"
         self.show_banner("<br><br>".join(lines) + "<br><br>Swale never downloads models on its own. After adding "
                          "the file, press Refresh lists and Generate again.", acts)
+
+    def download_files(self, items: list[dict]) -> None:
+        """Download several missing files one after another (asks once)."""
+        if self._download or not items:
+            return
+        from . import getmodels as gm
+        lines = "\n".join(f"  {m['name']}{' (' + m['size'] + ')' if m.get('size') else ''} → {m['dir']}" for m in items)
+        if QMessageBox.question(self, "AI Images", f"Download these files?\n\n{lines}") != QMessageBox.Yes:
+            return
+        queue = list(items)
+        self._dl_queue = queue[1:]
+        self._start_download(queue[0])
+
+    def _start_download(self, m: dict) -> None:
+        from . import getmodels as gm
+        dest = Path(m["dir"]) / Path(m["name"]).name
+        self._download = gm.Download(m["url"], dest, int(m.get("bytes") or 0))
+        self.bar.show()
+        self.bar.setValue(0)
+        self._update_gen_button()
+        self.btn_cancel.setEnabled(True)
+        self.btn_cancel.clicked.disconnect()
+        self.btn_cancel.clicked.connect(lambda: self._download and self._download.cancel.set())
+        left = len(getattr(self, "_dl_queue", []) or [])
+        self.state.setText(f"Downloading {m['name']}…" + (f" ({left} more after this)" if left else ""))
+
+        def work():
+            try:
+                p = self._download.run(lambda n, t: self.b.dl_progress.emit(n, t))
+                self.b.dl_done.emit(str(p), "")
+            except Exception as e:  # noqa: BLE001
+                self.b.dl_done.emit("", str(e))
+        threading.Thread(target=work, daemon=True).start()
 
     def download_file(self, m: dict) -> None:
         if self._download:
@@ -1365,22 +1607,8 @@ class ImagesWidget(QWidget):
                                  f"\nfrom {m['url']}\ninto {dest.parent}?")
         if r != QMessageBox.Yes:
             return
-        self._download = models.Download(m["url"], dest)
-        self.bar.show()
-        self.bar.setValue(0)
-        self._update_gen_button()
-        self.btn_cancel.setEnabled(True)
-        self.btn_cancel.clicked.disconnect()
-        self.btn_cancel.clicked.connect(lambda: self._download and self._download.cancel.set())
-        self.state.setText(f"Downloading {m['name']}…")
-
-        def work():
-            try:
-                p = self._download.run(lambda n, t: self.b.dl_progress.emit(n, t))
-                self.b.dl_done.emit(str(p), "")
-            except Exception as e:  # noqa: BLE001
-                self.b.dl_done.emit("", str(e))
-        threading.Thread(target=work, daemon=True).start()
+        self._dl_queue = []
+        self._start_download(m)
 
     def _dl_progress(self, n: int, t: int) -> None:
         if t:
@@ -1395,7 +1623,13 @@ class ImagesWidget(QWidget):
         self.btn_cancel.clicked.disconnect()
         self.btn_cancel.clicked.connect(self.cancel_job)
         if err:
+            self._dl_queue = []
             self.state.setText(f"⚠ {err}")
+            return
+        queue = getattr(self, "_dl_queue", []) or []
+        if queue:
+            nxt = queue.pop(0)
+            self._start_download(nxt)
             return
         self.banner.hide()
         self.state.setText(f"✔ Downloaded {Path(path).name}. Press Generate.")

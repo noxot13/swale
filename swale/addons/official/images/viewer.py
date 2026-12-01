@@ -25,11 +25,34 @@ def settings_of(entry: dict) -> dict | None:
     return (m or {}).get("settings") if m else None
 
 
+def image_size(path: str) -> tuple[int, int] | None:
+    """The picture's real pixel size, read from the file header (no decoding)."""
+    try:
+        from PySide6.QtGui import QImageReader
+        sz = QImageReader(str(path)).size()
+        if sz.isValid() and sz.width() > 0:
+            return sz.width(), sz.height()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        import struct
+        with open(path, "rb") as f:
+            head = f.read(32)
+        if head[:8] == b"\x89PNG\r\n\x1a\n":
+            return struct.unpack(">II", head[16:24])
+    except OSError:
+        pass
+    return None
+
+
 def describe(entry: dict) -> str:
     """The plain-language summary shown next to the picture."""
     path = entry.get("path", "")
     st = settings_of(entry)
     lines = [Path(path).name]
+    real = image_size(path) if path else None
+    if real:
+        lines.append(f"Picture: {real[0]} × {real[1]} pixels")
     if entry.get("kind") == "base":
         lines.append("(the picture before the hires pass)")
     if not st:
@@ -46,7 +69,10 @@ def describe(entry: dict) -> str:
     loras = [f"{l['name']} ({l['strength']:g})" for l in p.get("loras") or [] if l.get("on") and l.get("name")]
     if loras:
         lines.append("LoRAs: " + ", ".join(loras))
-    lines += [f"Size: {p['width']} × {p['height']}", f"Steps: {p['steps']} · CFG {p['cfg']:g}",
+    lines += [f"Size setting: {p['width']} × {p['height']}"
+              + (" (the picture differs: started from a picture or made bigger)"
+                 if real and tuple(real) != (int(p['width']), int(p['height'])) else ""),
+              f"Steps: {p['steps']} · CFG {p['cfg']:g}",
               f"Sampler: {p['sampler']} / {p['scheduler']}"]
     if t == "diffusion" and (p.get("clip_type") == "flux" or p.get("clip2")):
         lines.append(f"Flux guidance: {p.get('guidance', 3.5):g}")

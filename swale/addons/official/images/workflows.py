@@ -56,7 +56,7 @@ def _loras():
 
 # Per-type settings. Each type remembers its own copy; switching types swaps them.
 DEFAULTS: dict[str, dict] = {
-    "checkpoint": {"model": "", "vae": "", "clip_skip": -2, "steps": 28, "cfg": 6.0, "sampler": "dpmpp_2m",
+    "checkpoint": {"model": "", "vae": "", "clip_skip": -2, "prediction": "auto", "steps": 28, "cfg": 6.0, "sampler": "dpmpp_2m",
                    "scheduler": "karras", "width": 832, "height": 1216, "negative": CKPT_NEG, "hires_steps": 15,
                    "loras": _loras()},
     "diffusion": {"model": "", "weight_dtype": "default", "clip": "qwen3vl_4b_fp8_scaled.safetensors", "clip2": "",
@@ -123,6 +123,7 @@ LISTS = {
     "loras": ("LoraLoader", "lora_name"),
     "upscale_models": ("UpscaleModelLoader", "model_name"),
 }
+GGUF_LIST = ("UnetLoaderGGUF", "unet_name")      # ComfyUI-GGUF custom node: .gguf model files
 UPLOAD_NODES = {"LoadImage", "LoadImageMask"}      # their file list is ComfyUI's input folder (uploaded)
 
 
@@ -201,12 +202,82 @@ def file_list(info: dict, folder: str) -> list[str]:
     return combo(info, node, inp) or []
 
 
+def diffusion_files(info: dict) -> list[str]:
+    """diffusion_models, plus .gguf files when the ComfyUI-GGUF node is installed."""
+    out = list(file_list(info, "diffusion_models"))
+    out += [g for g in (combo(info, *GGUF_LIST) or []) if g not in out]
+    return out
+
+
 def anima_models(info: dict) -> list[str]:
     """Anima model files: everything in diffusion_models, plus files in checkpoints whose name says
     Anima (those load with CheckpointLoaderSimple, using only the model part)."""
-    out = list(file_list(info, "diffusion_models"))
+    out = list(diffusion_files(info))
     out += [CKPT_PREFIX + c for c in file_list(info, "checkpoints") if re.search(r"anima", c, re.I)]
     return out
+
+
+# ---- which files fit which dropdown (by name; "Show all files" turns this off) ---------------
+_NOT_CKPT = r"anima|flux|krea|qwen|wan2|wan_|hunyuan|ltx|cosmos|hidream|lumina|chroma|\.gguf$"
+_FILTERS = {
+    # (type, role): (keep pattern, drop pattern)
+    ("checkpoint", "model"): (None, _NOT_CKPT),
+    ("checkpoint", "vae"): (None, r"qwen|flux|^ae\.|wan|hunyuan|ltx|cosmos"),
+    ("diffusion", "model"): (None, r"anima"),
+    ("diffusion", "vae"): (None, r"sdxl|sd15|sd_1|vae-ft-mse|kl-f8-anime|orangemix|blessed"),
+    ("anima", "model"): (r"anima", None),
+    ("anima", "clip"): (r"qwen_?3_?0?6b|qwen3[_-]0\.?6b", None),
+    ("anima", "vae"): (r"qwen", None),
+}
+_CLIP_BY_TYPE = {   # diffusion text encoders by "Text encoder type"
+    "krea2": r"qwen3vl|qwen_?3_?vl|krea",
+    "flux": r"clip_l|t5|umt5|flux",
+    "qwen_image": r"qwen_?2\.?5|qwen.*vl",
+    "hidream": r"clip_[lg]|t5|llama",
+    "sd3": r"clip_[lg]|t5",
+    "wan": r"umt5",
+    "lumina2": r"gemma",
+}
+_VAE_BY_TYPE = {"krea2": r"qwen", "qwen_image": r"qwen", "flux": r"^ae\b|flux|ae\.safetensors", "wan": r"wan"}
+
+
+def filter_files(names: list[str] | None, t: str, role: str, clip_type: str = "") -> list[str] | None:
+    """The files that fit this dropdown, judged by name. Never hides everything: when nothing
+    matches, the whole list comes back (an odd name shouldn't make a file unusable)."""
+    if names is None:
+        return None
+    keep, drop = _FILTERS.get((t, role), (None, None))
+    if t == "diffusion" and role == "clip":
+        keep = _CLIP_BY_TYPE.get(clip_type or "")
+        drop = r"qwen_?3_?0?6b"         # Anima's encoder
+    if t == "diffusion" and role == "vae" and clip_type in _VAE_BY_TYPE:
+        keep = _VAE_BY_TYPE[clip_type]
+    out = [n for n in names
+           if (keep is None or re.search(keep, strip_prefix(n), re.I))
+           and (drop is None or not re.search(drop, strip_prefix(n), re.I))]
+    return out if out else list(names)
+
+
+# ---- v-prediction ------------------------------------------------------------------------------
+PREDICTIONS = ("auto", "eps", "v_prediction", "v_prediction_zsnr")
+PREDICTION_LABELS = {"auto": "Auto (from the file name)", "eps": "eps (most models)",
+                     "v_prediction": "v-prediction (v-pred models)",
+                     "v_prediction_zsnr": "v-prediction + zero terminal SNR"}
+
+
+def prediction_for(p: dict) -> str:
+    """What the checkpoint predicts. "auto" reads the name: …vpred… / …v-pred… → v_prediction."""
+    v = str(p.get("prediction") or "auto")
+    if v != "auto":
+        return v if v in PREDICTIONS else "eps"
+    name = strip_prefix(str(p.get("model") or ""))
+    if re.search(r"v[-_ ]?pred", name, re.I):
+        return "v_prediction_zsnr" if re.search(r"zsnr|ztsnr", name, re.I) else "v_prediction"
+    return "eps"
+
+
+def is_gguf(name: str) -> bool:
+    return str(name or "").lower().endswith(".gguf")
 
 
 def strip_prefix(name: str) -> str:
@@ -247,13 +318,22 @@ def build_graph(s: dict, seed: int, info: dict | None = None, preview: bool = Tr
             g["vae"] = {"class_type": "VAELoader", "inputs": {"vae_name": p["vae"]}}
             vae = ["vae", 0]
         model, clip = _lora_chain(g, p.get("loras"), model, clip)
+        pred = prediction_for(p)
+        if pred != "eps":
+            g["sampling"] = {"class_type": "ModelSamplingDiscrete",
+                             "inputs": {"model": model, "sampling": "v_prediction",
+                                        "zsnr": pred == "v_prediction_zsnr"}}
+            model = ["sampling", 0]
         skip = int(p.get("clip_skip") or 0)
         if skip < 0:
             g["clipskip"] = {"class_type": "CLIPSetLastLayer", "inputs": {"clip": clip, "stop_at_clip_layer": skip}}
             clip = ["clipskip", 0]
     elif t == "diffusion":
-        g["unet"] = {"class_type": "UNETLoader",
-                     "inputs": {"unet_name": p["model"], "weight_dtype": p.get("weight_dtype") or "default"}}
+        if is_gguf(p["model"]):
+            g["unet"] = {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": p["model"]}}
+        else:
+            g["unet"] = {"class_type": "UNETLoader",
+                         "inputs": {"unet_name": p["model"], "weight_dtype": p.get("weight_dtype") or "default"}}
         if p.get("clip2"):
             g["clip"] = {"class_type": "DualCLIPLoader",
                          "inputs": {"clip_name1": p["clip"], "clip_name2": p["clip2"], "type": p.get("clip_type") or "flux"}}
@@ -270,6 +350,8 @@ def build_graph(s: dict, seed: int, info: dict | None = None, preview: bool = Tr
         name = p["model"]
         if name.startswith(CKPT_PREFIX):
             g["model"] = {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": strip_prefix(name)}}
+        elif is_gguf(name):
+            g["model"] = {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": name}}
         else:
             g["model"] = {"class_type": "UNETLoader", "inputs": {"unet_name": name, "weight_dtype": "default"}}
         g["clip"] = {"class_type": "CLIPLoader", "inputs": {"clip_name": p["clip"], "type": "stable_diffusion"}}
