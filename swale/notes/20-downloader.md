@@ -37,7 +37,7 @@ Paste one or more links (or press **Paste**), pick **Audio** or **Video**, press
 
 - **Auto (smart)** pacing waits 2-4 s between videos (5-8 s for playlists of 25+) and slows down by itself if YouTube complains, so big playlists finish instead of getting blocked.
 - Strange YouTube errors are usually fixed by updating yt-dlp in **Settings → Components &amp; updates** (or **Update yt-dlp**).
-- **Site helpers**: some sites need a little help. **Suno** links (suno.com/song/…, /s/ share links) are handled by Swale itself: title, artist and cover art are added, and the file is saved in the format you picked (choose *Original* for the untouched AAC stream). For pages yt-dlp doesn't know, Swale looks for an audio / video file on the page as a fallback.
+- **Site helpers**: some sites need a little help. **Suno** links (suno.com/song/…, /s/ share links) are handled by Swale itself: title, artist and cover art are added, and the file is saved in the format you picked (choose *Original* for the untouched stream (Opus in M4A for current Suno songs)). For pages yt-dlp doesn't know, Swale looks for an audio / video file on the page as a fallback.
 - **Sign in with Firefox (Swale profile)**: for videos that need you to be logged in (age-restricted, members-only), press **Sign in with Firefox (Swale profile)…** - Firefox opens with a separate Swale profile; log in there and close it. Swale then uses only that profile's cookies, never your everyday browser's. **Forget sign-in** deletes that profile.
 <!-- windows -->
 - **Browser cookies on Windows**: Chrome and Edge lock (and encrypt) their cookie file while they are open, so yt-dlp often can't read it. Use **Firefox** for cookies, or fully close Chrome / Edge first (check the system tray).

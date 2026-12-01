@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Downloader
+- **Suno** public song links work again. Suno now serves an encrypted playback stream, and the old CDN MP3/MP4 addresses return HTTP 403. Swale uses the same public rights request the website player uses (no login) and saves a normal file.
+
 ## 0.6.0 — 29 November 2026
 
 ### Layout (every tab)

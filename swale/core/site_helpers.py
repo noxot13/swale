@@ -2,8 +2,10 @@
 
 * ``SunoHelper``   - suno.com/song/<id>, suno.com/s/<short>, cdn1.suno.ai/<id>.* links.
   Reads the public clip API (studio-api.prod.suno.com/api/clip/<id>) for the title,
-  artist and cover (image_large_url) and downloads the best playable media:
-  media_urls[0].url when it is a plain M4A, else the clip's MP4/MP3 on the CDN.
+  artist and cover (image_large_url). New songs serve an encrypted CloudFront M4A
+  (media_urls, encoding 1.0.0); the helper asks the same public rights endpoint
+  the website player uses (no login) and decrypts it. Older plain CDN links are
+  still tried if they work.
 * ``PageMediaHelper`` - generic fallback for any web page: finds og:audio / og:video,
   <audio>/<video>/<source> tags or direct links to media files in the page.
 
@@ -13,6 +15,7 @@ to the chosen Downloader format and writes title / artist / cover tags.
 from __future__ import annotations
 
 import html
+import http.client
 import json
 import os
 import re
@@ -21,6 +24,8 @@ import tempfile
 import urllib.parse
 import urllib.error
 import urllib.request
+
+from swale.core.suno_crypto import SunoCryptoError, decrypt_playback
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -163,6 +168,8 @@ class SunoHelper:
     name = "suno"
     label = "Suno"
     API = "https://studio-api.prod.suno.com/api/clip/{id}"
+    RIGHTS = "https://studio-api.prod.suno.com/api/mango/rights"
+    ENCODED_AUDIO = "https://d2lwuy8qc234o3.cloudfront.net/1/clip/{id}.m4a"
     HOST_RE = re.compile(r"^https?://([a-z0-9-]+\.)?suno\.(com|ai)/", re.I)
 
     def matches(self, url: str) -> bool:
@@ -189,25 +196,56 @@ class SunoHelper:
         if not isinstance(data, dict) or not data.get("id"):
             raise HelperError("Suno didn't return this song - it may be private or deleted.")
         cands: list[str] = []
+        encoded: dict[str, str] = {}
         for m in data.get("media_urls") or []:
             u = (m or {}).get("url") or ""
             if u:
-                cands.append(u)               # verified as playable before it's used
+                cands.append(u)               # verified as playable (or decrypted) before it's used
+                if (m or {}).get("encoding") == "1.0.0":
+                    encoded[u] = "1.0.0"
         for key in ("audio_url", "video_url"):
             u = data.get(key) or ""
             if u.startswith("http") and "/forbidden" not in u:
                 cands.append(u)
         cands += [f"https://cdn1.suno.ai/{cid}.mp3", f"https://cdn1.suno.ai/{cid}.mp4"]
+        fallback = self.ENCODED_AUDIO.format(id=cid)
+        if fallback not in cands:
+            cands.append(fallback)
+            encoded[fallback] = "1.0.0"
         seen: list[str] = []
         for u in cands:
             if u not in seen:
                 seen.append(u)
         meta = data.get("metadata") or {}
+        extra = {"tags": meta.get("tags", ""), "encoded": encoded}
+        try:
+            dur = float(meta.get("duration") or 0)
+            if dur > 0:
+                extra["duration"] = dur
+        except (TypeError, ValueError):
+            pass
         return MediaInfo(id=cid, title=(data.get("title") or "").strip() or cid, media_urls=seen,
                          artist=(data.get("display_name") or data.get("handle") or "").strip(),
                          thumb_url=data.get("image_large_url") or data.get("image_url") or "",
                          page_url=f"https://suno.com/song/{cid}", helper=self.name,
-                         extra={"tags": meta.get("tags", "")})
+                         extra=extra)
+
+
+def fetch_suno_rights(clip_id: str, timeout: float = 30) -> dict:
+    """Public rights endpoint the website player uses (no login)."""
+    body = json.dumps({"content_params": {"content_id": clip_id, "content_type": "clip"}}).encode()
+    req = urllib.request.Request(SunoHelper.RIGHTS, data=body, method="POST",
+                                 headers={"User-Agent": BROWSER_UA, "Content-Type": "application/json",
+                                          "Accept": "application/json", "Origin": "https://suno.com",
+                                          "Referer": "https://suno.com/"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = json.loads(r.read().decode("utf-8", "replace"))
+    except (OSError, ValueError) as e:
+        raise HelperError(f"Suno didn't return playback keys for this song ({e}).") from e
+    if not isinstance(data, dict) or not (data.get("key") and data.get("iv") and data.get("glt")):
+        raise HelperError("Suno didn't return playback keys for this song.")
+    return data
 
 
 # ---- any page ----------------------------------------------------------------------------
@@ -298,22 +336,82 @@ def safe_name(name: str) -> str:
 
 
 # ---- download + convert -----------------------------------------------------------------------
-def download(url: str, dest: Path, progress=None, cancel=None, timeout: float = 60) -> Path:
-    req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA})
-    with urllib.request.urlopen(req, timeout=timeout) as r, open(dest, "wb") as f:
-        total = int(r.headers.get("Content-Length") or 0)
-        done = 0
-        while True:
-            if cancel and cancel():
-                raise HelperError("Cancelled")
-            chunk = r.read(256 * 1024)
-            if not chunk:
-                break
-            f.write(chunk)
-            done += len(chunk)
-            if progress:
-                progress(done * 100.0 / total if total else 0.0, done, total)
-    return dest
+def download(url: str, dest: Path, progress=None, cancel=None, timeout: float = 120,
+             attempts: int = 6) -> Path:
+    """Download `url` to `dest`. Retries and resumes with Range when the connection drops."""
+    last: Exception | None = None
+    dest.unlink(missing_ok=True)
+    total = 0
+    for n in range(max(1, attempts)):
+        have = dest.stat().st_size if dest.exists() else 0
+        headers = {"User-Agent": BROWSER_UA}
+        if have:
+            headers["Range"] = f"bytes={have}-"
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                cr = r.headers.get("Content-Range") or ""
+                cl = int(r.headers.get("Content-Length") or 0)
+                if r.status == 206 and "/" in cr:
+                    try:
+                        total = int(cr.rsplit("/", 1)[1])
+                    except ValueError:
+                        total = max(total, have + cl)
+                    mode, start = "ab", have
+                elif have and r.status == 200:
+                    dest.unlink(missing_ok=True)
+                    have, mode, start, total = 0, "wb", 0, cl or total
+                else:
+                    mode, start, total = "wb", 0, cl or total
+                done = start
+                with open(dest, mode) as f:
+                    while True:
+                        if cancel and cancel():
+                            raise HelperError("Cancelled")
+                        try:
+                            chunk = r.read(256 * 1024)
+                        except http.client.IncompleteRead as e:
+                            if e.partial:
+                                f.write(e.partial)
+                                done += len(e.partial)
+                            last = e
+                            break
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        done += len(chunk)
+                        if progress:
+                            progress(done * 100.0 / total if total else 0.0, done, total)
+            have = dest.stat().st_size if dest.exists() else 0
+            if total and have < total:
+                last = http.client.IncompleteRead(b"", total - have)
+                continue
+            if have:
+                return dest
+            last = HelperError("Download was empty.")
+        except urllib.error.HTTPError as e:
+            if e.code in (416, 200) and dest.exists() and dest.stat().st_size:
+                # 416 = we already have the whole file
+                return dest
+            if e.code in (401, 403, 404, 410, 451):
+                dest.unlink(missing_ok=True)
+                raise
+            last = e
+            if n == max(1, attempts) - 1:
+                dest.unlink(missing_ok=True)
+                raise
+        except HelperError:
+            dest.unlink(missing_ok=True)
+            raise
+        except (OSError, http.client.IncompleteRead, http.client.HTTPException) as e:
+            last = e
+            if n == max(1, attempts) - 1:
+                dest.unlink(missing_ok=True)
+                raise HelperError(f"Download failed ({e}).") from e
+    if dest.exists() and dest.stat().st_size and (not total or dest.stat().st_size >= total):
+        return dest
+    dest.unlink(missing_ok=True)
+    raise HelperError(f"Download failed ({last}).")
 
 
 MAGIC = (b"ID3", b"OggS", b"fLaC", b"RIFF", b"\x1aE\xdf\xa3")
@@ -383,7 +481,7 @@ def _unique(p: Path) -> Path:
 
 def run_helper(name: str, url: str, out_dir: str | Path, kind: str = "audio", quality: str = DEFAULT_FORMAT,
                progress=None, log=None, cancel=None, fetch: Fetch = http_get,
-               peek_fn=peek) -> tuple[Path, MediaInfo]:
+               peek_fn=peek, rights_fn=None) -> tuple[Path, MediaInfo]:
     """Resolve + download + convert + tag. Returns (output file, info). Raises HelperError."""
     from swale.core.tagger import tag_file
     helper = get_helper(name)
@@ -392,6 +490,15 @@ def run_helper(name: str, url: str, out_dir: str | Path, kind: str = "audio", qu
     log(f"[{helper.label}] {info.title}" + (f" - {info.artist}" if info.artist else ""))
     out_dir = Path(out_dir).expanduser()
     out_dir.mkdir(parents=True, exist_ok=True)
+    encoded = (info.extra or {}).get("encoded") or {}
+    rights = None
+
+    def get_rights():
+        nonlocal rights
+        if rights is None:
+            rights = (rights_fn or fetch_suno_rights)(info.id)
+        return rights
+
     with tempfile.TemporaryDirectory(prefix="swale-helper-") as td:
         src = None
         last_err = ""
@@ -399,14 +506,16 @@ def run_helper(name: str, url: str, out_dir: str | Path, kind: str = "audio", qu
             if cancel and cancel():
                 raise HelperError("Cancelled")
             dest = Path(td) / f"media{i}.{_ext_of(mu) or 'bin'}"
-            try:
-                if not looks_playable(peek_fn(mu)):
-                    log(f"[{helper.label}] skipped (not a plain media file): {mu}")
-                    last_err = "not a playable media file"
+            needs_dec = encoded.get(mu) == "1.0.0"
+            if not needs_dec:
+                try:
+                    if not looks_playable(peek_fn(mu)):
+                        log(f"[{helper.label}] skipped (not a plain media file): {mu}")
+                        last_err = "not a playable media file"
+                        continue
+                except OSError as e:
+                    last_err = str(e)
                     continue
-            except OSError as e:
-                last_err = str(e)
-                continue
             try:
                 log(f"[{helper.label}] downloading {mu}")
                 download(mu, dest, (lambda p, d, t: progress(p, d, t)) if progress else None, cancel)
@@ -415,7 +524,25 @@ def run_helper(name: str, url: str, out_dir: str | Path, kind: str = "audio", qu
                 if "Cancelled" in last_err:
                     raise
                 continue
+            if needs_dec and dest.exists() and not looks_playable(dest.read_bytes()[:16]):
+                try:
+                    log(f"[{helper.label}] decrypting the playback stream")
+                    dest.write_bytes(decrypt_playback(dest.read_bytes(), info.id, get_rights()))
+                except (OSError, TypeError, SunoCryptoError, HelperError) as e:
+                    last_err = str(e)
+                    log(f"[{helper.label}] decrypt failed: {e}")
+                    continue
             pinfo = probe_streams(dest)
+            expected = (info.extra or {}).get("duration")
+            if expected:
+                try:
+                    actual = float((pinfo.get("format") or {}).get("duration") or 0)
+                except (TypeError, ValueError):
+                    actual = 0.0
+                if actual and actual < float(expected) * 0.9:
+                    last_err = f"download was truncated ({actual:.0f}s of {float(expected):.0f}s)"
+                    log(f"[{helper.label}] {last_err}: {mu}")
+                    continue
             if _has(pinfo, "audio") or (kind == "video" and _has(pinfo, "video")):
                 src = dest
                 break

@@ -228,9 +228,13 @@ def main() -> int:  # noqa: C901
         assert f"https://cdn1.suno.ai/{cid}.mp4" in info.media_urls
         assert not sh.looks_playable(b"\x8a\x13\x00\x7f" * 4)            # obfuscated m4a-opus
         assert sh.looks_playable(b"\x00\x00\x00\x20ftypisom") and sh.looks_playable(b"ID3\x04")
+        enc_url = f"https://d2lwuy8qc234o3.cloudfront.net/1/clip/{cid}.m4a"
+        api["media_urls"] = [{"url": enc_url, "content_type": "m4a-opus", "encoding": "1.0.0"}]
+        info2 = h.resolve(f"https://suno.com/song/{cid}", fetch=fetch)
+        assert info2.media_urls[0] == enc_url and info2.extra["encoded"][enc_url] == "1.0.0"
         return f"{len(info.media_urls)} candidates"
 
-    @check("Suno helper end-to-end (mocked network): skips the encoded stream, saves tagged MP3 / original M4A")
+    @check("Suno helper end-to-end (mocked network): skips a non-playable stream, saves tagged MP3 / original M4A")
     def _():
         cid = "057fa44a-a2c2-4089-8fca-52a637117f00"
         src = TMP / "suno.mp4"
@@ -275,6 +279,60 @@ def main() -> int:  # noqa: C901
         assert out2.suffix == ".m4a" and astream(out2)["codec_name"] == "aac"
         assert out3.suffix == ".mp4" and vstream(out3)["codec_name"] == "h264"
         return f"{out.name}, {out2.name}, {out3.name}"
+
+    @check("Suno helper decrypts encoding=1.0.0 playback (mocked rights) and saves a tagged MP3")
+    def _():
+        from swale.core.suno_crypto import aes_ctr, decrypt_playback
+        cid = "057fa44a-a2c2-4089-8fca-52a637117f00"
+        src = TMP / "suno_plain.m4a"
+        ff("-f", "lavfi", "-i", "sine=d=2:sample_rate=48000", "-c:a", "aac", "-b:a", "96k", str(src))
+        key, iv = bytes(range(16)), bytes(range(16, 32))
+        enc_bytes = aes_ctr(key, iv, src.read_bytes(), backend="python")
+        assert not sh.looks_playable(enc_bytes[:16])
+        rights = {"key": "S0tLS0tLS0tLS0tLy+l5jBFW8jMK5CTq17ZMmFVn1pazXXxbAVfKfMaCWZM=",
+                  "iv": "SUlJSUlJSUlJSUlJam98fQluNbwVcfOBe1lT3oqnUaxB2jx2p1mLhx9z4u4=",
+                  "glt": "swale-test-glt"}
+        assert decrypt_playback(enc_bytes, cid, rights, backend="python") == src.read_bytes()
+        try:
+            assert decrypt_playback(enc_bytes, cid, rights, backend="libcrypto") == src.read_bytes()
+        except Exception:  # noqa: BLE001 - libcrypto is optional (pure Python must work)
+            pass
+        cover = TMP / "cover2.jpg"
+        ff("-f", "lavfi", "-i", "color=c=navy:s=64x64", "-frames:v", "1", str(cover))
+        stream = f"https://d2lwuy8qc234o3.cloudfront.net/1/clip/{cid}.m4a"
+        api = {"id": cid, "title": "Decoded Song", "display_name": "Someone",
+               "image_large_url": "https://x/cover.jpg",
+               "media_urls": [{"url": stream, "content_type": "m4a-opus", "encoding": "1.0.0"}]}
+        files = {stream: enc_bytes, "https://x/cover.jpg": cover}
+
+        def fetch(u, **kw):
+            if "studio-api" in u and "/clip/" in u:
+                return json.dumps(api).encode()
+            if u in files and isinstance(files[u], Path):
+                return files[u].read_bytes()
+            if u in files:
+                return files[u]
+            raise OSError("404")
+
+        def peek(u, n=16, timeout=20):
+            b = files.get(u)
+            if b is None:
+                raise OSError("404")
+            return (b.read_bytes() if isinstance(b, Path) else b)[:n]
+
+        real_dl = sh.download
+        sh.download = lambda u, dest, progress=None, cancel=None, timeout=60, attempts=3: (
+            dest.write_bytes(files[u] if not isinstance(files[u], Path) else files[u].read_bytes()) or dest)
+        try:
+            out, info = sh.run_helper("suno", f"https://suno.com/song/{cid}", TMP / "suno_dec_out",
+                                      "audio", "mp3_320", fetch=fetch, peek_fn=peek,
+                                      rights_fn=lambda i: rights)
+        finally:
+            sh.download = real_dl
+        assert out.name == "Decoded Song.mp3" and astream(out)["codec_name"] == "mp3"
+        tags = probe(out)["format"]["tags"]
+        assert tags.get("title") == "Decoded Song" and tags.get("artist") == "Someone"
+        return out.name
 
     @check("generic page helper: og:audio / <audio>/<source> / links, audio first, title + cover")
     def _():
