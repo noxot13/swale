@@ -18,7 +18,21 @@ Everything in this manual works offline - it's a set of files on your computer, 
 - **Settings** - app-wide options: **Create / Remove desktop shortcut**, **Forget download history**, **Check for updates**, **Update yt-dlp**, **Components &amp; updates** (Swale, yt-dlp, deno, ffmpeg, add-ons) and the Kokoro model folder. Each tab keeps its own save folder on that tab.
 - **Notes** - opens this manual.
 
-## What's new in 0.6.0 {#whats-new}
+## What's new in 0.7.0 {#whats-new}
+
+- **Add-ons are truly optional**: TTS &amp; Ambience and AI Images aren't part of the Swale download any more, so Swale is smaller. **Install** on an add-on's card (Add-ons tab) downloads it first (checked against the release's checksums), then sets it up. Already using one? Swale fetches it again by itself after the update. Swale keeps exactly one previous copy of an add-on for **Roll back** and removes it once the new one has worked a while.
+- **Online fixes &amp; tips** (Settings): a small **signed** list Swale reads from GitHub - starter models, which graphics cards get which PyTorch, tips, and switches for site helpers - so these can change without a new Swale. Small **signed hot-fixes** (one or two files) and **site plug-ins** install by themselves, check themselves on the next start and undo themselves if something's wrong. Your own changes go in the **overrides folder**. See [Online fixes](#online-fixes).
+- **Downloader**: **Paste** and **Download** sit right under the links box; **Browser cookies** has its label beside it. Every redirecting link is followed now (not only known shorteners). Site helpers (like Suno) fall back to yt-dlp and then the page grabber when they can't. Swale's own yt-dlp updates itself **once a week** (Settings → Updates).
+- **Suno** public song links work again.
+- **AI Images 0.7.0**: **Get models…** (Civitai, civitai.red and Hugging Face links into the right folder, with the text encoder / VAE they need; **starter models** that fit your graphics memory - Krea 2 Turbo FP8 and Flux GGUF on 12 GB cards; optional Civitai / Hugging Face keys for mature or gated models), **Download all** for missing files, lists that only show files that fit (**Show all files** to see everything), **.gguf** models, **Prediction** (eps / v-prediction), a **live preview** while it works, **prompt snippets**, and the picture's real size in the viewer. **AMD on Windows** gets AMD's own PyTorch automatically; **built-in AMD graphics on Linux** work (with a graphics test and the processor as fallback). PyTorch's install shows live progress and keeps its temporary files in Swale's folder.
+<!-- linux -->
+- **AppImage**: **Add Swale to app menu** / **Remove from app menu** buttons (Settings → AppImage).
+<!-- /linux -->
+<!-- windows -->
+- **Taskbar**: Swale's window now groups with its Start-menu / pinned icon instead of showing a second icon.
+<!-- /windows -->
+
+## What was new in 0.6.0 {#whats-new-060}
 
 - **Cards you can arrange** on every tab: drag a card by its **⠿** handle to move it (also into the other column on a wide window), drag its bottom edge to make it taller, drag the gap between the two columns to make one wider. Right-click the handle for **Move up / Move down / Move to the other column / Automatic height**. Swale remembers the layout per tab; **Reset layout** (top right of each tab) or **Settings → Layout → Reset all tab layouts** puts everything back. See [Layout](#layout).
 - **Scrolling never gets stuck**: the mouse wheel scrolls the page even when the pointer lands on a dropdown, number box or slider. Click a control first to change it with the wheel.

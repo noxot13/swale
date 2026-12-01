@@ -1,9 +1,50 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 — 1 December 2026
+
+### Add-ons
+- **Not part of the download any more**: the AppImage, the Windows installer and the AUR package carry no add-on code. **Install** on an add-on card downloads `swale-addon-<id>-<ver>.zip` (from the signed online list's known-good entry, else the latest GitHub release, checked against `SHA256SUMS`) into the user's data folder, loads it without a restart and then runs the add-on's own setup. Offline: **Install add-on package…**.
+- **Migration**: after updating from 0.6 (full or core update), an add-on that was set up (its packages / settings are still there) is downloaded again by itself; an add-on copy older than the online list's `min_version` is brought up to date (the old copy becomes the backup).
+- **One rollback copy**: exactly one previous copy per add-on; extra backups are cleaned at start-up, and the backup goes once the new version has proven itself (unchanged rule: a few successful uses over about a week). Outdated copies (not newer than a shipped one in a source checkout) are removed.
+- **Blocklist**: an add-on version the online list withdraws is never loaded, can't be installed, and is rolled back to its backup (or removed).
+- TTS & Ambience **0.7.0** (still runs on Swale 0.5.0+), AI Images **0.7.0** (needs Swale 0.7.0).
+
+### Online fixes & tips (new)
+- **Signed online config** (`remote/config.json` + `.sig` on GitHub, Ed25519; built-in copy `swale/remote_default.json`): starter models, GPU / PyTorch lists, add-on known-good versions and blocklist, tips, prompt snippets, short-link / site rules, feature switches (e.g. `site:suno`) and an update message. Anti-rollback (`issued`), `min_swale`, fetched at most every 12 hours, never blocks start-up.
+- **Hot-fixes**: signed packages that replace one or two `.py` files of this exact version; tried with a test start, used from the next start, switched off by themselves when Swale doesn't start cleanly with them, one previous fix kept, other versions' fixes cleaned up. Program Files / AppImage / pacman-owned files are never changed - everything lives in the user's data folder.
+- **Site plug-ins**: site helpers (Suno) are separately updatable, signed plug-ins. If a plug-in fails or is switched off, Swale tries yt-dlp, then the generic page grabber.
+- **Overrides folder**: the user's own `config.json` (merged on top of the online list) and `snippets.json`.
+- Settings card **Online fixes & tips**: status, Check now, Install fix file…, Remove hot-fix, Open overrides folder, switches.
 
 ### Downloader
 - **Suno** public song links work again. Suno now serves an encrypted playback stream, and the old CDN MP3/MP4 addresses return HTTP 403. Swale uses the same public rights request the website player uses (no login) and saves a normal file.
+- **Paste** and **Download** sit right under the links box; the **Browser cookies** label sits beside its dropdown.
+- **Any redirecting link** is followed (generic HTTP / meta-refresh / JavaScript redirects) when neither a site helper nor yt-dlp knows the address.
+- **yt-dlp weekly auto-update** of Swale's own copy (Settings → Updates; system / pacman copies are never touched).
+
+### AI Images 0.7.0
+- **Get models…**: Civitai, civitai.red and Hugging Face links (model pages, single files, repo trees) or direct links → the right `models/` folder (auto-picked, changeable; all-in-one vs. model-only files moved after download), with the text encoders / VAE the model family needs (Krea 2, Flux, Anima). Optional **Civitai API key** and **Hugging Face token**, stored only locally (`keys.json`, mode 600) and only sent to their own host (dropped on cross-host redirects).
+- **Starter models by graphics memory** (≤ 8 GB / built-in graphics / CPU, 8–12 GB incl. **Krea 2 Turbo FP8** and **Flux.1 Schnell GGUF**, 16 GB +) from the signed online list with a built-in fallback; VRAM read from nvidia-smi, the amdgpu sysfs or the Windows registry.
+- **Download all** for missing files; free-space check before model downloads.
+- Model lists **filtered by type and role** (by file name; never empty) with **Show all files**; **.gguf** models via ComfyUI-GGUF's UnetLoaderGGUF.
+- **Prediction**: Auto / eps / v-prediction / v-prediction + zero terminal SNR (ModelSamplingDiscrete); Auto reads `vpred` / `zsnr` from the file name.
+- **Live preview** while generating (ComfyUI `--preview-method auto`, binary websocket frames), with a switch.
+- **Prompt snippets** (online list + your own `snippets.json`).
+- Viewer shows the picture's **real pixel size**.
+- **AMD on Windows**: AMD's own PyTorch (`stable.repo.amd.com/rocm/whl-next`, `torch[device-gfxNNNN]`) picked automatically by card name from the online list (built-in fallback), newest torch with a matching torchvision checked online, unpinned fallback when offline.
+- **Built-in AMD graphics on Linux**: gfx target read from the ROCm driver, `HSA_OVERRIDE_GFX_VERSION` from the online list (your own value wins), a **graphics test** after installing, the processor as fallback, **Try the graphics again**.
+- **PyTorch install**: live progress (pip `--progress-bar raw`: package, MB, %), pip's TMPDIR and cache inside Swale's data folder, free-space check first.
+- Notes: model folders, Get models, keys for mature / gated models, prediction, live preview, AMD.
+
+### Desktop integration
+- **Windows taskbar**: the Start-menu / Desktop shortcuts carry Swale's AppUserModelID (`Swale.exe --set-aumid`, called by the installer and by Swale's own shortcut), so the running window groups with its icon.
+- **AppImage**: **Add Swale to app menu** / **Remove from app menu** buttons.
+- The update dialog's **Download & install** button shows its "&" (Qt mnemonic fixed).
+
+### Packaging
+- Official add-ons are excluded from the wheel (and so from the AppImage, the Windows installer and the AUR package) and from the core update zip; they are released as separate zips.
+- Runtime stays **2**: 0.6.0 installs can take the 0.7.0 core update (pure-Python Ed25519, no new dependencies).
+- `tools/swale-sign.py` signs / verifies files and makes keys; the public key is built into `swale/core/trust.py`.
 
 ## 0.6.0 — 29 November 2026
 

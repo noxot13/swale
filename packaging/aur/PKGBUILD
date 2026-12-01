@@ -2,7 +2,7 @@
 # Source is the GitHub Release asset. packaging/aur/make-aur-bundle.sh writes a
 # matching tarball and fills in the exact sha256sums (and .SRCINFO) for AUR submit.
 pkgname=swale
-pkgver=0.6.0
+pkgver=0.7.0
 pkgrel=1
 pkgdesc="Calm media toolkit: yt-dlp downloader, system-audio recorder, video/GIF/picture converter, optional offline TTS"
 url="https://github.com/noxot13/swale"

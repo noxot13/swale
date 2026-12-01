@@ -2,7 +2,7 @@
 
 A calm, dark media toolkit for Linux and Windows. Download audio and video, record what's playing, convert and resize files, make GIFs, convert pictures and icons, and optionally make layered text-to-speech tracks or AI pictures.
 
-**Version 0.6.0** · [GitHub](https://github.com/noxot13/swale) · License: [MIT](LICENSE)
+**Version 0.7.0** · [GitHub](https://github.com/noxot13/swale) · License: [MIT](LICENSE)
 
 ## Features
 
@@ -11,7 +11,7 @@ A calm, dark media toolkit for Linux and Windows. Download audio and video, reco
 - **Converter** – any audio format, shrink video (High, Balanced, Small, and two Phone presets: 1080p or 720p at 30 fps, sized by short side, 320 kbps audio; Advanced: CRF/CQ, resolution, fps cap, H.264/HEVC/AV1, encoder speed, audio codec + bitrate or keep the original audio; NVIDIA NVENC, AMD/Intel VA-API, AMF, Quick Sync, or the CPU), upscale with Lanczos (720p–4K) with the same quality options, convert video at the same size - all three save as MP4, MKV, WebM (VP9 + Opus) or MOV - or change container between MP4, MKV, MOV and WebM without re-encoding (files whose streams don't fit are explained, with a one-click full convert). Cover art is preserved (or made from a video frame for video → audio) in MP3, M4A, FLAC and Opus/OGG, and kept through shrink / remux. Every conversion keeps its own row.
   - **GIF** – play a video (Qt Multimedia), **Set start / Set end** on the timeline, pick frame rate, width and quality, and make a GIF (palettegen + paletteuse) or an animated WebP, with a preview of the result; GIF / animated WebP → MP4 or WebM.
   - **Images** – PNG, JPG, WebP, AVIF, HEIC, BMP, TIFF, ICO and still GIF in any direction, single files or whole folders; quality, lossless, resize, background for formats without transparency, and an optional (off by default) **Strip metadata**. Windows .ico with the sizes you tick (16–256, made square by padding or cropping, small sizes sharpened) and a **Linux icon set** (one PNG per hicolor size).
-- **TTS & Ambience (optional add-on)** – not required to use Swale. The add-on code ships with Swale: open the **Add-ons** tab and click **Install** to download the Kokoro voice model and the Python packages it needs. Offline Kokoro voices with 1–4 voice blending, presets, pronunciations with single-click editing, built-in ambience (pink/brown noise, soft rain, warm drone, binaural beats, isochronic tones) or your own audio, and **Export Cleaned .txt** to save a script with your pronunciation rules applied for use in any TTS app. One **Start / Stop TTS engine (Kokoro)** button loads or frees the voice model and shows how much memory it uses; closing Swale always stops it. After every add-on update Swale speaks a short test clip and rolls back automatically if it fails. Existing Kokoro model files on the computer are reused instead of downloaded. Official add-ons update from **Settings → Components & updates**, or offline with **Install add-on package…** and a zip from [Releases](https://github.com/noxot13/swale/releases). Custom add-ons: drop a Python module into the add-ons folder (`~/.config/swale/addons/` on Linux, `%APPDATA%\swale\addons` on Windows).
+- **TTS & Ambience (optional add-on)** – not required to use Swale and not part of the Swale download: open the **Add-ons** tab and click **Install** to download the add-on (a small zip from the release, checked against `SHA256SUMS`), the Kokoro voice model and the Python packages it needs. Offline Kokoro voices with 1–4 voice blending, presets, pronunciations with single-click editing, built-in ambience (pink/brown noise, soft rain, warm drone, binaural beats, isochronic tones) or your own audio, and **Export Cleaned .txt** to save a script with your pronunciation rules applied for use in any TTS app. One **Start / Stop TTS engine (Kokoro)** button loads or frees the voice model and shows how much memory it uses; closing Swale always stops it. After every add-on update Swale speaks a short test clip and rolls back automatically if it fails. Existing Kokoro model files on the computer are reused instead of downloaded. Official add-ons update from **Settings → Components & updates**, or offline with **Install add-on package…** and a zip from [Releases](https://github.com/noxot13/swale/releases). Custom add-ons: drop a Python module into the add-ons folder (`~/.config/swale/addons/` on Linux, `%APPDATA%\swale\addons` on Windows).
 - **Settings** – desktop shortcut (create / remove, plus a first-run prompt on Linux; on Windows the installer makes it), **Forget download history**, **Check for updates** (works for the AUR, AppImage and Windows installs), **Update yt-dlp**, and **Components & updates** (Swale, yt-dlp, deno, ffmpeg, add-ons, Kokoro runtime/model: Check all with per-item and total sizes, backup → install → self-check → automatic rollback, manual Roll back). AppImage launcher entry + bundled playerctl toggle, and the Kokoro model folder (auto-detect, Browse…, delete Swale's local duplicate copy).
 - **Layout** – every tab is made of cards: drag a card's ⠿ handle to move it, drag its bottom edge to resize it, drag the gap between columns; Swale remembers it per tab, and **Reset layout** (or Settings → Reset all tab layouts) puts it back. The mouse wheel always scrolls the page; dropdowns, number boxes and sliders only take the wheel after you click into them.
 - **Notes** – a searchable offline manual that opens in your browser (sticky sidebar, live search, collapsible sections, links to every section), written as one Markdown file per topic (`swale/notes/`). Installed add-ons add their own pages.
@@ -20,23 +20,23 @@ Default folders: `<Music>/Swale`, `<Music>/Swale/Recordings`, `<Music>/Swale/Con
 
 ## Install
 
-Downloads and checksums (`SHA256SUMS`) are on the [v0.6.0 release](https://github.com/noxot13/swale/releases/tag/v0.6.0).
+Downloads and checksums (`SHA256SUMS`) are on the [v0.7.0 release](https://github.com/noxot13/swale/releases/tag/v0.7.0).
 
 ### Windows 10 / 11 (x86_64)
 
 Download the installer from [Releases](https://github.com/noxot13/swale/releases). (Since 0.5.0 there is no portable zip.)
 
-- **Installer** (`Swale-0.6.0-windows-x86_64-setup.exe`) — run it, then choose "Install for me only" (no admin, `%LOCALAPPDATA%\Programs\Swale`) or "Install for all users" (`C:\Program Files\Swale`). Settings always stay per user (`%APPDATA%\swale`, `%LOCALAPPDATA%\swale`). The installer's "Desktop shortcut" box is the only shortcut offer (updates keep your choice). `Swale-debug.bat` in Swale's folder opens Swale with a console for troubleshooting.
+- **Installer** (`Swale-0.7.0-windows-x86_64-setup.exe`) — run it, then choose "Install for me only" (no admin, `%LOCALAPPDATA%\Programs\Swale`) or "Install for all users" (`C:\Program Files\Swale`). Settings always stay per user (`%APPDATA%\swale`, `%LOCALAPPDATA%\swale`). The installer's "Desktop shortcut" box is the only shortcut offer (updates keep your choice). `Swale-debug.bat` in Swale's folder opens Swale with a console for troubleshooting.
 
 Windows SmartScreen may warn the first time ("Windows protected your PC") because this build isn't code-signed: click **More info**, then **Run anyway**. Recording uses WASAPI loopback; track names come from the Windows Media Session.
 
 ### AppImage (any recent x86_64 Linux)
 
-Ubuntu / Pop!_OS 22.04+, Debian 12+, Fedora, Arch, and other systems with glibc 2.35 or newer. Download `Swale-0.6.0-x86_64.AppImage` from [Releases](https://github.com/noxot13/swale/releases), mark it executable, and run it:
+Ubuntu / Pop!_OS 22.04+, Debian 12+, Fedora, Arch, and other systems with glibc 2.35 or newer. Download `Swale-0.7.0-x86_64.AppImage` from [Releases](https://github.com/noxot13/swale/releases), mark it executable, and run it:
 
 ```sh
-chmod +x Swale-0.6.0-x86_64.AppImage
-./Swale-0.6.0-x86_64.AppImage
+chmod +x Swale-0.7.0-x86_64.AppImage
+./Swale-0.7.0-x86_64.AppImage
 ```
 
 Needs FUSE (install `libfuse2` on Ubuntu/Debian, `fuse2` on Arch, or `fuse` on Fedora if it fails to start). The AppImage bundles a portable Python and a trimmed PySide6. ffmpeg, yt-dlp and deno can come from your system packages or from Settings → Components & updates (yt-dlp also from Settings → Update yt-dlp). On first run it registers a "Swale (AppImage)" launcher entry (kept in sync if the file moves) and carries its own playerctl. Optional add-ons such as TTS & Ambience install on demand with the AppImage's own pip into `~/.local/share/swale/addons/`.
@@ -50,7 +50,7 @@ yay -S swale
 # or: paru -S swale
 ```
 
-Until then, download `PKGBUILD` and `swale-0.6.0.tar.gz` from the [v0.6.0 release](https://github.com/noxot13/swale/releases/tag/v0.6.0) into the same folder, then:
+Until then, download `PKGBUILD` and `swale-0.7.0.tar.gz` from the [v0.7.0 release](https://github.com/noxot13/swale/releases/tag/v0.7.0) into the same folder, then:
 
 ```sh
 makepkg -si
@@ -60,15 +60,15 @@ That builds Swale and installs it with Python, PySide6, Qt Multimedia, Pillow (w
 
 ### TTS & Ambience (optional add-on)
 
-Not required for download, record or convert. It ships with Swale: open the **Add-ons** tab and click **Install** on TTS & Ambience. Swale downloads the Kokoro voice model and the Python packages it needs (it reuses Kokoro model files already on the computer).
+Not required for download, record or convert, and not part of the AppImage / installer / AUR package. Open the **Add-ons** tab and click **Install** on TTS & Ambience. Swale downloads the add-on itself (`swale-addon-tts-<ver>.zip` from the release), then the Kokoro voice model and the Python packages it needs (it reuses Kokoro model files already on the computer).
 
-Updates come through **Settings → Components & updates**. The `swale-addon-tts-<ver>.zip` on [Releases](https://github.com/noxot13/swale/releases) is only for updating the add-on offline: **Add-ons → Install add-on package…** and choose the zip.
+Updates come through **Settings → Components & updates**. Offline: download `swale-addon-tts-<ver>.zip` from [Releases](https://github.com/noxot13/swale/releases) and use **Add-ons → Install add-on package…**.
 
 ### AI Images (optional add-on)
 
-Makes pictures from a text description on your own computer, using [ComfyUI](https://github.com/comfyanonymous/ComfyUI). Open the **Add-ons** tab and click **Install** on AI Images. Swale looks for a ComfyUI you already have: `~/ComfyUI`, Stability Matrix (including portable and custom library folders), and on Windows also `C:\ComfyUI`, the portable build and ComfyUI Desktop. You can also browse to one, or let Swale download a separate ComfyUI with the right PyTorch build for your graphics card (NVIDIA CUDA, AMD ROCm on Linux, Intel XPU, or CPU; about 2–6 GB). PyTorch and ComfyUI are never part of Swale itself, and **models are never downloaded automatically**: if a model type needs a file you don't have, the tab names it, links to it and shows the folder it goes in.
+Makes pictures from a text description on your own computer, using [ComfyUI](https://github.com/comfyanonymous/ComfyUI). Open the **Add-ons** tab and click **Install** on AI Images (Swale downloads `swale-addon-images-<ver>.zip` first). Swale looks for a ComfyUI you already have: `~/ComfyUI`, Stability Matrix (including portable and custom library folders), and on Windows also `C:\ComfyUI`, the portable build and ComfyUI Desktop. You can also browse to one, or let Swale download a separate ComfyUI with the right PyTorch build for your graphics card (NVIDIA CUDA, AMD ROCm on Linux including built-in Radeon graphics, AMD's own ROCm build on Windows, Intel XPU, or CPU; about 2–6 GB, with live progress). PyTorch and ComfyUI are never part of Swale itself, and **models are only downloaded when you ask**: **Get models…** takes a Civitai / civitai.red / Hugging Face link (or offers starter models that fit your graphics memory) and puts the files in the right folder, with the text encoder / VAE they need; if a model type needs a file you don't have, the tab names it and offers **Download all**.
 
-The tab covers checkpoints (SDXL / Pony / Illustrious / SD 1.5, with VAE override and CLIP skip), Krea 2 / Flux and Anima, plus LoRAs, presets and a gallery. It has one **Start / Stop image engine (ComfyUI)** button, and closing Swale always stops the ComfyUI it started. It never stops one you started yourself. Offline updates: `swale-addon-images-<ver>.zip` with **Install add-on package…**.
+The tab covers checkpoints (SDXL / Pony / Illustrious / SD 1.5, with VAE override and CLIP skip), Krea 2 / Flux and Anima, plus LoRAs, .gguf models (ComfyUI-GGUF), eps / v-prediction, live preview, prompt snippets, presets and a gallery. It has one **Start / Stop image engine (ComfyUI)** button, and closing Swale always stops the ComfyUI it started. It never stops one you started yourself. Offline updates: `swale-addon-images-<ver>.zip` with **Install add-on package…**.
 
 #### Getting models
 
@@ -97,7 +97,7 @@ cd swale
 swale --check                     # list detected tools
 ```
 
-You can also extract `swale-0.6.0.tar.gz` from the release and run `./install.sh` from that folder.
+You can also extract `swale-0.7.0.tar.gz` from the release and run `./install.sh` from that folder.
 
 ## Updating
 
@@ -144,6 +144,8 @@ packaging/windows/build-windows.sh [outdir]
 # -> Swale-<ver>-windows-x86_64-setup.exe   (PORTABLE_ZIP=1 also writes a zip, for tests only)
 ```
 
+**Online config, hot-fixes and signing**: `remote/config.json` (+ `.sig`) is the signed online list Swale reads (starter models, GPU list, add-on known-good / blocklist, tips, snippets, site rules, feature switches, update message); `swale/remote_default.json` is the built-in copy. Hot-fix packages (`swale-hotfix-<ver>-<n>.zip`) and site plug-ins are signed the same way (Ed25519, public key in `swale/core/trust.py`). Sign with `python3 tools/swale-sign.py KEYFILE FILE...`; the private key never goes into the repository.
+
 **Update packages** for a release (small core update + add-on zips; add them to `SHA256SUMS`):
 
 ```sh
@@ -167,7 +169,7 @@ swale/core/                   queue_manager, error_parser, updater (yt-dlp), app
 swale/ui/                     one module per tab (including Notes) + update dialog + engine_toggle
 swale/notes/                  the manual: one Markdown file per topic
 swale/addons/loader.py        SwaleAddon base class + custom add-on discovery
-swale/addons/official/        official add-ons (tts = TTS & Ambience, images = AI Images)
+swale/addons/official/        official add-ons (tts = TTS & Ambience, images = AI Images; separate downloads, not in builds)
 packaging/                    swale.desktop, aur/ (PKGBUILD, make-aur-bundle.sh),
                               appimage/ (build-appimage.sh, AppRun, AppStream metadata),
                               windows/ (build-windows.sh, installer.nsi, launcher.c)
