@@ -306,8 +306,9 @@ def main() -> int:
             print("PYSIDE", PySide6.__version__, PySide6.__file__)
             print("PY", sys.version.split()[0], sys.executable)
             from swale.core.app_update import install_method; print("METHOD", install_method())
-            from swale.addons.official.tts import TTSAmbienceAddon
-            print("TTS", TTSAmbienceAddon().runtime_installed())
+            from swale.addons import official as o      # 0.7.0: add-ons are separate downloads
+            print("ADDONS", sorted((a.id, type(a).__name__) for a in o.official_addons()))
+            print("SHIPPED", [d for d in ("tts", "images") if (Path(o.__file__).parent / d).exists()])
             w.close(); app.quit()
         ''')
         script = TMP / "inner.py"
@@ -323,7 +324,8 @@ def main() -> int:
             tabs = eval(re.search(r"TABS (.*)", out).group(1))  # noqa: S307 - our own output
             assert tabs == ["Downloader", "Recorder", "Converter", "Add-ons", "Settings", "Notes"], tabs
             assert f"VERSION {V}" in out and str(root) in re.search(r"PYSIDE (.*)", out).group(1)
-            assert "METHOD appimage" in out and "TTS False" in out
+            assert "METHOD appimage" in out
+            assert "ADDONS [('images', 'MissingAddon'), ('tts', 'MissingAddon')]" in out and "SHIPPED []" in out, out
             return f"tabs={tabs}; " + re.search(r"PY (\S+)", out).group(0)
 
         @check("GIF preview + Images section in the AppImage's own Python: QtMultimedia decodes frames, Pillow writes HEIC / AVIF / WebP")

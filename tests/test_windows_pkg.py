@@ -387,6 +387,9 @@ def main() -> int:  # noqa: C901
         seen = {}
 
         def fake_run(cmd, **kw):
+            if cmd[0] != "powershell":                   # 0.7.0: Swale.exe --set-aumid <lnk> (taskbar icon)
+                seen["aumid"] = cmd
+                return types.SimpleNamespace(returncode=0, stderr="")
             seen["cmd"], seen["kw"] = cmd, kw
             (desk / "Swale.lnk").write_bytes(b"L\x00\x00\x00")       # what PowerShell would write
             return types.SimpleNamespace(returncode=0, stderr="")
@@ -409,6 +412,7 @@ def main() -> int:  # noqa: C901
         assert f"$s.TargetPath = '{exe}'" in script and f"IconLocation = '{pkg / 'swale.ico'},0'" in script
         assert "$s.Arguments = ''" in script and "$s.Save()" in script
         assert (ROOT / "swale/assets/swale.ico").read_bytes()[:4] == b"\x00\x00\x01\x00"
+        assert seen.get("aumid") == [str(exe), "--set-aumid", str(desk / "Swale.lnk")], seen.get("aumid")
         return "Swale.lnk -> Swale.exe, icon swale.ico,0, quotes escaped, no console flash"
 
     @check("Settings > Update yt-dlp on Windows: downloads yt-dlp.exe into %LOCALAPPDATA%\\swale\\bin, wins Auto ties")
@@ -592,7 +596,7 @@ def main() -> int:  # noqa: C901
         a = TTSAmbienceAddon()
         seen = []
         real_run, real_cp = abase.OfficialAddon._run, abase.console_python
-        abase.OfficialAddon._run = staticmethod(lambda cmd, log, cancel: (seen.append(cmd), (0, ""))[1])
+        abase.OfficialAddon._run = staticmethod(lambda cmd, log, cancel, feed=None: (seen.append(cmd), (0, ""))[1])
         abase.console_python = lambda: r"C:\Swale\python\python.exe"
         try:
             import threading
