@@ -244,9 +244,12 @@ def build_package(src_pkg: Path, out_dir: Path, version: str | None = None, runt
         zi = zipfile.ZipInfo("core.json", stamp)
         zi.external_attr = 0o644 << 16
         z.writestr(zi, json.dumps(man, indent=1), compress_type=zipfile.ZIP_DEFLATED)
+        addon_dirs = [d for d in (Path(src_pkg) / "addons" / "official").glob("*") if (d / "addon.json").is_file()]
         for f in sorted(Path(src_pkg).rglob("*")):
             if not f.is_file() or "__pycache__" in f.parts or f.suffix in (".pyc", ".pyo"):
                 continue
+            if any(d in f.parents for d in addon_dirs):
+                continue            # official add-ons are separate packages since 0.7
             arc = "swale/" + f.relative_to(src_pkg).as_posix()
             zi = zipfile.ZipInfo(arc, stamp)
             zi.external_attr = 0o644 << 16

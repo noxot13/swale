@@ -7,6 +7,7 @@ Removing an add-on deletes both, so Swale's own install is never touched.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -37,6 +38,60 @@ class ModelFile:
     path: Path
     approx_bytes: int
     min_bytes: int = 1024
+
+
+class PipProgress:
+    """Turns pip's output (``--progress-bar raw``) into live progress: which package, how far.
+
+    pip prints ``Collecting torch``, ``Downloading torch-2.9.0-…whl (2.5 GB)``, then
+    ``Progress 1048576 of 2500000000`` lines, then ``Installing collected packages: …``.
+    ``progress(fraction 0..1, text)``; the fraction only grows (the total isn't known up front)."""
+
+    _RE_PROG = re.compile(r"^\s*Progress (\d+) of (\d+)\s*$")
+    _RE_DL = re.compile(r"^\s*Downloading (\S+?)(?:-\d[^\s]*)?(?:\.whl|\.tar\.gz|\.zip)?\s*\(([^)]+)\)")
+    _RE_COLLECT = re.compile(r"^\s*Collecting (\S+)")
+
+    def __init__(self, progress=None):
+        self.progress = progress
+        self.name = ""
+        self.done_bytes = 0          # finished downloads
+        self.frac = 0.0
+        self.last_text = ""
+
+    def _emit(self, frac: float, text: str) -> None:
+        self.frac = max(self.frac, min(0.97, frac))
+        self.last_text = text
+        if self.progress is not None:
+            self.progress(self.frac, text)
+
+    def _overall(self, extra: int) -> float:
+        gb = (self.done_bytes + extra) / 1e9
+        return 0.9 * gb / (gb + 1.5)          # creeps towards 90% as gigabytes arrive
+
+    def feed(self, line: str) -> bool:
+        """Returns True for a raw progress line (not worth logging)."""
+        m = self._RE_PROG.match(line)
+        if m:
+            n, total = int(m.group(1)), max(1, int(m.group(2)))
+            self._emit(self._overall(n), f"Downloading {self.name or 'packages'}… "
+                       f"{n / 1e6:,.0f} of {total / 1e6:,.0f} MB ({100 * n // total}%)")
+            if n >= total:
+                self.done_bytes += total
+            return True
+        m = self._RE_DL.match(line)
+        if m:
+            self.name = m.group(1).split("/")[-1]
+            self._emit(self._overall(0), f"Downloading {self.name} ({m.group(2)})…")
+            return False
+        m = self._RE_COLLECT.match(line)
+        if m:
+            self._emit(self._overall(0), f"Looking at {m.group(1)}…")
+            return False
+        if line.startswith("Installing collected packages"):
+            self._emit(0.92, "Unpacking and installing the packages (this can take a few minutes)…")
+        elif line.startswith("Successfully installed"):
+            self._emit(0.97, "Packages installed")
+        return False
 
 
 class OfficialAddon(SwaleAddon):
@@ -123,7 +178,7 @@ class OfficialAddon(SwaleAddon):
                 log("Python was updated - reinstalling the add-on's packages.")
                 self.deactivate()
                 shutil.rmtree(self.pylib, ignore_errors=True)
-            self._pip_install(log, cancel)
+            self._pip_install(log, cancel, lambda f, t: progress(1 + (pip_share - 1) * f, t))
             self._py_marker.write_text(self._py_tag())
             progress(pip_share, "Python packages installed")
         done_bytes = 0
@@ -155,19 +210,40 @@ class OfficialAddon(SwaleAddon):
                 pass
 
     # ---- helpers --------------------------------------------------------------
-    def _pip_install(self, log: Log, cancel: threading.Event) -> None:
+    pip_need_bytes = 1_500_000_000      # free space wanted before pip starts (downloads + unpacked)
+
+    def check_free_space(self, need: int | None = None) -> None:
+        """Stop early with a clear message instead of failing half-way through a big pip run."""
+        need = self.pip_need_bytes if need is None else need
+        d = self.runtime_dir
+        d.mkdir(parents=True, exist_ok=True)
+        try:
+            free = shutil.disk_usage(d).free
+        except OSError:
+            return
+        if free < need:
+            raise RuntimeError(f"Not enough free space for {self.name}: {free / 1e9:.1f} GB free on the drive with "
+                               f"{d}, about {need / 1e9:.1f} GB needed. Free some space and try again.")
+
+    def _pip_install(self, log: Log, cancel: threading.Event, progress=None) -> None:
         self.pylib.mkdir(parents=True, exist_ok=True)
         py = console_python()
         if getattr(sys, "frozen", False):
             raise RuntimeError("This Swale build can't install Python packages. Please use the full "
                                "installer build of Swale for add-ons.")
+        self.check_free_space()
+        meter = PipProgress(progress)
         for reqs, extra in self.pip_groups:
             base = [py, "-m", "pip", "install", "--target", str(self.pylib), "--upgrade",
-                    "--disable-pip-version-check", "--no-warn-script-location", "--no-input", *extra, *reqs]
-            rc, out = self._run(base, log, cancel)
+                    "--disable-pip-version-check", "--no-warn-script-location", "--no-input",
+                    "--progress-bar", "raw", *extra, *reqs]
+            rc, out = self._run(base, log, cancel, meter.feed)
+            if rc != 0 and "--progress-bar" in out and "invalid choice" in out:     # pip older than 24.1
+                base = [a for a in base if a not in ("--progress-bar", "raw")]
+                rc, out = self._run(base, log, cancel, meter.feed)
             if rc != 0 and "externally-managed" in out:
                 # --target never touches the system site-packages, so this is safe.
-                rc, out = self._run(base[:4] + ["--break-system-packages"] + base[4:], log, cancel)
+                rc, out = self._run(base[:4] + ["--break-system-packages"] + base[4:], log, cancel, meter.feed)
             if rc != 0:
                 if "No module named pip" in out:
                     raise RuntimeError("pip isn't available for this Python. Install it "
@@ -175,14 +251,30 @@ class OfficialAddon(SwaleAddon):
                 raise RuntimeError("Installing Python packages failed - see the log for details.")
 
     @staticmethod
-    def _run(cmd: list[str], log: Log, cancel: threading.Event) -> tuple[int, str]:
+    def pip_env() -> dict:
+        """pip's scratch files and cache live inside Swale's own folder - a small /tmp (tmpfs) or a
+        full C:\\Users\\…\\Temp no longer breaks a multi-GB PyTorch install, and removing Swale's
+        data folder removes them too."""
+        from swale.paths import cache_dir, work_tmp_dir
+        tmp = str(work_tmp_dir("pip"))
+        return dict(os.environ, PIP_DISABLE_PIP_VERSION_CHECK="1", PYTHONNOUSERSITE="1",
+                    TMPDIR=tmp, TEMP=tmp, TMP=tmp, PIP_CACHE_DIR=str(cache_dir("pip")))
+
+    @staticmethod
+    def _run(cmd: list[str], log: Log, cancel: threading.Event, feed=None) -> tuple[int, str]:
         log("$ " + " ".join(cmd))
-        env = dict(os.environ, PIP_DISABLE_PIP_VERSION_CHECK="1", PYTHONNOUSERSITE="1")
+        env = OfficialAddon.pip_env()
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                              errors="replace", env=env, **popen_flags())
         lines: list[str] = []
         for line in p.stdout:  # type: ignore[union-attr]
             line = line.rstrip()
+            if feed is not None and feed(line):
+                if cancel.is_set():
+                    p.terminate()
+                    p.wait()
+                    raise InstallCancelled()
+                continue            # a raw progress line: shown on the bar, not in the log
             lines.append(line)
             if line:
                 log(line)

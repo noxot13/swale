@@ -104,6 +104,19 @@ class AddonCard(Card):
         self.ver.setText(txt)
         inst = self.addon.is_installed()
         busy = self.job is not None
+        if not getattr(self.addon, "available", True):
+            self.ver.setText("")
+            self.badge.setText("○  Not downloaded")
+            self.badge.setStyleSheet("color:#98a2ad;")
+            self.btn.setText("Install")
+            self.btn.setObjectName("primary")
+            self.btn.style().unpolish(self.btn)
+            self.btn.style().polish(self.btn)
+            self.btn.setEnabled(not busy)
+            self.btn_cancel.setVisible(busy)
+            self.btn.setToolTip("Downloads the add-on itself (a small package from Swale's GitHub release) "
+                                "and then sets it up. Nothing is downloaded until you click.")
+            return
         stale = not inst and getattr(self.addon, "runtime_stale", lambda: False)()
         self.badge.setText("●  Installed" if inst else
                            "○  Needs reinstall (Python was updated)" if stale else "○  Not installed")
@@ -132,8 +145,25 @@ class AddonCard(Card):
             return True
         return bool(ask(self))
 
+    def swap_in_real(self) -> bool:
+        """The add-on's code just arrived: replace the stand-in with the real add-on."""
+        from swale.addons.official import load_addon, real_addon
+        if getattr(self.addon, "available", True) or not load_addon(self.addon.id):
+            return False
+        try:
+            real = real_addon(self.addon.id)
+        except Exception as e:  # noqa: BLE001
+            self.state.setText(f"⚠ The add-on didn't load: {e}")
+            self.state.show()
+            return False
+        self.tab.replace_addon(self.addon, real)
+        self.addon = real
+        self.refresh()
+        return True
+
     def install(self) -> None:
-        if not self._ask_first():
+        missing = not getattr(self.addon, "available", True)
+        if not missing and not self._ask_first():
             return
         self.job = _Job(self.addon)
         self.job.progress.connect(self._progress)
@@ -152,6 +182,20 @@ class AddonCard(Card):
 
     def _finished(self, ok: bool, msg: str) -> None:
         self.job = None
+        if ok and not getattr(self.addon, "available", True):
+            # step 1 done (the add-on's code); now its own setup, which may ask first (AI Images)
+            if self.swap_in_real():
+                self.state.setText("✔ Add-on downloaded - setting it up…")
+                if self.addon.is_installed():
+                    self.bar.hide()
+                    self.tab.installed.emit(self.addon)
+                    self.refresh()
+                else:
+                    self.install()
+                return
+            ok, msg = False, "The add-on was downloaded but didn't load - see the log below."
+        if not ok and "Install add-on package" not in msg and not getattr(self.addon, "available", True):
+            msg += " (Offline? Get swale-addon-….zip from the release page and use Install add-on package….)"
         self.state.setText(("✔ " if ok else "⚠ ") + msg)
         if ok:
             self.bar.hide()
@@ -188,8 +232,10 @@ class AddonsTab(QWidget):
             self.area.add_card(cardw.card, n % 2, 10 + n)
 
         c = Card("addon-updates", "Add-on updates")
-        c.add(help_label("Got a newer official add-on as a file (swale-addon-…zip)? Install it here - Swale "
-                         "checks it, keeps the old version as a backup and switches after a restart. "
+        c.add(help_label("The official add-ons aren't part of the Swale download - Install on a card fetches "
+                         "one (checked against the release's checksums). Offline, or got a newer one as a file "
+                         "(swale-addon-…zip)? Install it here - Swale checks it and keeps the old version as a "
+                         "backup (one copy, removed once the new one has worked a while). "
                          "Roll back in Settings → Components & updates."))
         self.pkg_state = muted("")
         c.add(self.pkg_state)
@@ -219,6 +265,19 @@ class AddonsTab(QWidget):
         self.set_third_party(third_party or [], errors or [])
         self.raw = RawLog()
         root.addWidget(self.raw)
+
+    def replace_addon(self, old, new) -> None:
+        self.addons = [new if a is old else a for a in self.addons]
+
+    def sync_loaded(self) -> list:
+        """Add-ons whose code arrived in the background (restore after an update): swap them in.
+        Returns the ones that are ready to use (the window adds their tabs)."""
+        ready = []
+        for c in self.cards.values():
+            if not getattr(c.addon, "available", True) and c.job is None and c.swap_in_real():
+                if c.addon.is_installed():
+                    ready.append(c.addon)
+        return ready
 
     def set_third_party(self, names: list[str], errors: list[str]) -> None:
         txt = ("Loaded: " + ", ".join(names)) if names else "None loaded."
@@ -274,6 +333,11 @@ class AddonsTab(QWidget):
             return
         self._pkg_result = man
         msg = f"{man.get('name', man['id'])} {man['version']} installed - restart Swale to use it."
+        card = self.cards.get(man.get("id"))
+        if card is not None and not getattr(card.addon, "available", True) and card.swap_in_real():
+            msg = f"{man.get('name', man['id'])} {man['version']} is ready - click Install on its card to set it up."
+            if card.addon.is_installed():
+                self.installed.emit(card.addon)
         self.pkg_state.setText(msg)
         if self.status is not None:
             self.status.showMessage(msg, 12000)

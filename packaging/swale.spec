@@ -14,11 +14,10 @@ a = Analysis(
     [os.path.join(here, "swale", "__main__.py")],
     pathex=[here],
     binaries=bins,
-    datas=[(os.path.join(here, "swale", "assets"), "swale/assets")],
-    hiddenimports=["swale.platform.linux", "swale.platform.windows", "swale.platform.shortcuts",
-                   "swale.addons.official.tts", "swale.addons.official.tts.widget",
-                   "swale.addons.official.tts.engine", "swale.addons.official.images",
-                   "swale.addons.official.images.widget", "swale.addons.official.images.engine"],
+    datas=[(os.path.join(here, "swale", "assets"), "swale/assets"),
+           (os.path.join(here, "swale", "remote_default.json"), "swale")],
+    # official add-ons are separate downloads since 0.7 (not frozen in)
+    hiddenimports=["swale.platform.linux", "swale.platform.windows", "swale.platform.shortcuts"],
     excludes=["tkinter"],
     cipher=block_cipher,
 )

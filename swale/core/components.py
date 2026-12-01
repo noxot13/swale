@@ -690,22 +690,26 @@ class AddonCodeComponent(Component):
     def current(self):
         from swale.addons.official import addon_versions
         v = addon_versions().get(self.addon_id)
-        if not v:
-            return None, "not available"
-        src = "updated package" if v["active"] != v["bundled"] else "shipped with Swale"
+        if not v or not v.get("active"):
+            return None, "not installed (Add-ons tab)"
+        src = "installed package" if v["active"] != v["bundled"] else "shipped with Swale"
         if v.get("restart_needed"):
             src += " - restart Swale to use it"
         return v["active"], src
 
     def has_backup(self) -> bool:
-        return bool(self.backups()) or (addon_code_dir() / self.addon_id).exists()
+        from swale.addons.official import bundled_manifest
+        return bool(self.backups()) or ((addon_code_dir() / self.addon_id).exists()
+                                        and bundled_manifest(self.addon_id) is not None)
 
     def rollback(self) -> str:
         if self.backups():
             return super().rollback() + " Restart Swale to use it."
         own = addon_code_dir() / self.addon_id
-        if not own.exists():
-            raise UpdateError(f"There is no backup of {self.name} to roll back to.")
+        from swale.addons.official import bundled_manifest
+        if not own.exists() or not bundled_manifest(self.addon_id):
+            # since 0.7 the add-on isn't shipped: removing the only copy would remove the add-on
+            raise UpdateError(f"There is no older {self.name} to roll back to.")
         shutil.rmtree(own, ignore_errors=True)
         return f"{self.name}: removed the update - Swale's shipped copy is used after a restart."
 
@@ -730,7 +734,11 @@ class AddonCodeComponent(Component):
             self.last = CheckResult(status="current", message=f"No newer {self.name} published.")
             return self.last
         cur = self.current()[0]
-        st = "update" if not cur or is_newer(best[0], cur) else "current"
+        if not cur:
+            self.last = CheckResult(best[0], status="unavailable",
+                                    message="Not installed - install it in the Add-ons tab.")
+            return self.last
+        st = "update" if is_newer(best[0], cur) else "current"
         self.last = CheckResult(best[0], int(best[1].get("size") or 0), best[1]["browser_download_url"], st,
                                 f"{self.name} {best[0]} is available." if st == "update" else
                                 f"{self.name} {cur} is up to date.")
@@ -901,6 +909,8 @@ def all_components(fetch_json=get_json, fetcher=download) -> list[Component]:
         from swale.addons.official import official_addons
         for a in official_addons():
             comps.append(AddonCodeComponent(a.id, a.name, fetch_json, fetcher))
+            if not getattr(a, "available", True):
+                continue                # not downloaded yet: nothing else of it to check
             if a.pip_groups:            # AI Images runs ComfyUI's own Python - nothing pip-installed to track
                 comps.append(AddonRuntimeComponent(a, fetch_json, fetcher))
             if a.id == "tts":
