@@ -196,6 +196,9 @@ def main() -> int:  # noqa: C901
         assert gpu.choose_torch(G("nvidia", "GTX 1080", (12, 4))).flavor == "cu126"
         assert gpu.choose_torch(G("amd", "RX 7800 XT"), "linux").flavor.startswith("rocm")
         w = gpu.choose_torch(G("amd", "RX 7800 XT"), "win32")
+        # 0.7.0: AMD's own Windows PyTorch for known cards, CPU + advice for the rest
+        assert w.flavor == "rocm-win" and w.gfx == "gfx1101" and w.index.startswith("https://stable.repo.amd.com/")
+        w = gpu.choose_torch(G("amd", "FirePro W5100"), "win32")
         assert w.flavor == "cpu" and "Windows" in w.note and "point Swale at it" in w.note
         assert gpu.choose_torch(G("intel", "Arc A770")).flavor == "xpu"
         assert gpu.choose_torch(G()).flavor == "cpu"
@@ -777,7 +780,7 @@ time.sleep(60)
         gpu.wheel_version = lambda choice, pkg, opener=None: {"torch": "2.14.1", "torchvision": "0.29.1",
                                                                "torchaudio": "2.14.1"}[pkg] + "+" + choice.flavor
 
-        def fake_pip(log, cancel):
+        def fake_pip(log, cancel, progress=None):
             calls.append([list(g) for g in a.pip_groups])
             (config.private_pylib() / "torch").mkdir(parents=True, exist_ok=True)
         a._pip_install = fake_pip
@@ -943,6 +946,9 @@ time.sleep(60)
         tab.type.setCurrentIndex(0)
         assert tab.steps.value() == 31                                # remembered
         tab.fpaths = FP
+        # 0.7.0: lists only show files that fit the box; "Show all files" lists everything
+        assert tab.ck_model.findData("anima-preview.safetensors") < 0
+        tab.show_all.setChecked(True)
         tab.ck_model.setCurrentIndex(tab.ck_model.findData("anima-preview.safetensors"))
         assert not tab.banner.isHidden() and "Anima" in tab.banner_text.text()
         btn = [b for b in tab.banner.findChildren(QPushButton) if b.text().startswith("Switch to")][0]
@@ -953,6 +959,7 @@ time.sleep(60)
         tab.type.setCurrentIndex(0)
         tab.ck_model.setCurrentIndex(tab.ck_model.findData("sdxl_base.safetensors"))
         assert tab.banner.isHidden(), tab.banner_text.text()
+        tab.show_all.setChecked(False)
         return "ok"
 
     @check("the tab: Generate saves pictures to the folder + gallery; settings / presets survive a restart")

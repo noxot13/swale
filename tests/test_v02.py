@@ -927,7 +927,8 @@ print('SWALE|  50.0%|1.0MiB/s|00:01'); print('[download] Destination: /tmp/' + u
         assert f'#define AppVersion "{swale.__version__}"' in iss
         spec = (ROOT / "packaging/swale.spec").read_text()
         compile(spec, "swale.spec", "exec")
-        assert "swale.addons.official.tts" in spec
+        # 0.7.0: official add-ons are separate downloads, the built-in online list is bundled
+        assert "swale.addons.official.tts" not in spec and "remote_default.json" in spec
         return "ok"
 
     @check("repo is generic: no personal names / project-specific strings")

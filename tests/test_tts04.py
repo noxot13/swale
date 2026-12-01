@@ -105,9 +105,9 @@ def main() -> int:  # noqa: C901
     w.show()
     app.processEvents()
 
-    @check("manifest 0.6.0 (min_swale 0.5.0)")
+    @check("manifest 0.7.0 (min_swale 0.5.0)")
     def _():
-        assert man["version"] == "0.6.0" and man["min_swale"] == "0.5.0"
+        assert man["version"] == "0.7.0" and man["min_swale"] == "0.5.0"
 
     @check("TTS tab uses Swale's cards: Reset layout, 5 movable / resizable cards, labels above controls, "
            "layout remembered and reset")

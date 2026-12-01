@@ -926,7 +926,10 @@ def main() -> int:  # noqa: C901
         assert "usr/share/icons/hicolor/scalable/apps/swale.svg" in rel
         assert any(x.endswith("bin/swale") for x in rel), rel[:20]
         assert any(x.endswith("site-packages/swale/assets/swale.svg") for x in rel)
-        assert any(x.endswith("site-packages/swale/addons/official/tts/models.py") for x in rel)
+        # 0.7.0: official add-ons are downloaded separately, never installed by pacman
+        assert not any("site-packages/swale/addons/official/tts/" in x or
+                       "site-packages/swale/addons/official/images/" in x for x in rel)
+        assert any(x.endswith("site-packages/swale/remote_default.json") for x in rel)
         dist = next(p for p in files if p.name == "METADATA" and f"swale-{V}.dist-info" in str(p))
         assert f"Version: {V}" in dist.read_text()
         # installed copy runs
