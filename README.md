@@ -110,6 +110,8 @@ Settings → **Check for updates** works for the AUR, AppImage and Windows insta
 
 Update checks are cached for 15 minutes, and when GitHub's rate limit is hit Swale waits until it resets instead of asking again. yt-dlp, ffmpeg, deno, official add-ons and the Kokoro runtime/model update separately from Settings → Components & updates (backup, install, self-check, automatic rollback).
 
+**Updating add-ons:** open **Settings → Components & updates**, click **Check all**, then **Update selected** or **Update all**. In 0.7.0 a small signed fix (hot-fix 0.7.0-1) also adds an **Update** button to the Add-ons tab. It arrives on its own within about 12 hours, or right away with **Settings → Online fixes & tips → Check now**. Once it has arrived, quit Swale fully (not just the window) and reopen it, then leave it open for at least a minute so the fix is confirmed. Add-ons with a newer version then show "Update available" and an **Update** button on their card; the button disappears once they are up to date. Offline: **Add-ons → Install add-on package…** with the add-on zip from [Releases](https://github.com/noxot13/swale/releases).
+
 ## Building from source
 
 ```sh
