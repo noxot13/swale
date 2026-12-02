@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "issued": "2026-12-01T00:00:00Z",
+ "issued": "2026-12-02T13:53:50Z",
  "min_swale": "0.7.0",
  "about": "Swale online config. Signed with the project's key (config.json.sig); Swale ignores it otherwise.",
  "update_message": {},
@@ -8,7 +8,8 @@
   "Downloader: a short link (t.co, bit.ly, suno.com/s/...) is opened first, so the real page decides how it downloads.",
   "Converter → Images turns any picture into an ICO with the sizes you tick.",
   "AI Images: Get models… finds files from Civitai, civitai.red and Hugging Face links and puts each into the right folder.",
-  "Your own notes, prompt snippets or settings files in the overrides folder win over Swale's and survive updates."
+  "Your own notes, prompt snippets or settings files in the overrides folder win over Swale's and survive updates.",
+  "Add-ons: when a newer version of an add-on is out, its card shows “Update available” and an Update button."
  ],
  "features": {},
  "addons": {
@@ -555,6 +556,13 @@
   "short_path_hosts": {},
   "headers": {}
  },
- "hotfixes": [],
+ "hotfixes": [
+  {
+   "swale": "0.7.0",
+   "id": 1,
+   "url": "https://github.com/noxot13/swale/releases/download/v0.7.0/swale-hotfix-0.7.0-1.zip",
+   "sha256": "f394a8104ce0dd8c503d0819eb9aac6aefd0f56e5f4669972a12b28fe2d39817"
+  }
+ ],
  "site_plugins": []
 }

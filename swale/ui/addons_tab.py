@@ -1,9 +1,10 @@
 """Add-ons tab: install / remove official add-ons, open the custom add-ons folder."""
 from __future__ import annotations
 
+import re
 import threading
 
-from PySide6.QtCore import QEventLoop, QObject, Signal
+from PySide6.QtCore import QEventLoop, QObject, QTimer, Signal
 from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton,
                                QVBoxLayout, QWidget)
 
@@ -14,20 +15,49 @@ from swale.ui.cards import Card, CardArea, TabHeader, help_label
 from swale.ui.widgets import RawLog, muted, open_folder, primary
 
 
+def _vk(v) -> tuple:
+    return tuple(int(x) for x in re.findall(r"\d+", str(v or "")))
+
+
+def update_offer(aid: str, installed: str | None) -> dict | None:
+    """{"version", ...} when the signed online config (or Swale's built-in copy of it) lists a newer,
+    usable version of official add-on ``aid`` than ``installed``. No network: the config is already
+    on disk. None when up to date, unknown, withdrawn or made for a newer Swale."""
+    try:
+        from swale import __version__
+        from swale.core import remote
+        info = remote.addon_info(aid)
+        ver = str(info.get("version") or "")
+        if not (ver and info.get("url") and installed):
+            return None
+        if _vk(info.get("min_swale")) > _vk(__version__) or remote.addon_blocked(aid, ver):
+            return None
+        return dict(info) if _vk(ver) > _vk(installed) else None
+    except Exception:  # noqa: BLE001 - the badge is a courtesy, never an error
+        return None
+
+
 class _Job(QObject):
     progress = Signal(float, str)
     log = Signal(str)
     finished = Signal(bool, str)
 
-    def __init__(self, addon: OfficialAddon):
+    def __init__(self, addon: OfficialAddon, update: bool = False):
         super().__init__()
         self.addon = addon
+        self.update = update          # fetch + check + install the newer add-on package (keeps one backup)
         self.cancel = threading.Event()
         self.thread: threading.Thread | None = None
 
     def start(self) -> None:
         def run():
             try:
+                if self.update:
+                    from swale.addons.official import fetch_addon
+                    man = fetch_addon(self.addon.id, progress=lambda p: self.progress.emit(
+                        p, f"Downloading the {self.addon.name} update… {p}%"), log=self.log.emit)
+                    self.finished.emit(True, f"{self.addon.name} {man['version']} is installed - restart Swale to use it.")
+                    return
                 self.addon.install(lambda p, t: self.progress.emit(p, t), self.log.emit, self.cancel)
                 self.finished.emit(True, "Installed")
             except InstallCancelled:
@@ -85,13 +115,19 @@ class AddonCard(Card):
         cl.addWidget(self.state)
         row = QHBoxLayout()
         self.btn = primary("Install")
+        self.btn_update = primary("Update")
+        self.btn_update.hide()
+        self.offer: dict | None = None
+        self.updating = False
         self.btn_cancel = QPushButton("Cancel")
         self.btn_cancel.hide()
         row.addStretch(1)
         row.addWidget(self.btn_cancel)
+        row.addWidget(self.btn_update)
         row.addWidget(self.btn)
         cl.addLayout(row)
         self.btn.clicked.connect(self._clicked)
+        self.btn_update.clicked.connect(self.update)
         self.btn_cancel.clicked.connect(lambda: self.job and self.job.cancel.set())
         self.refresh()
 
@@ -126,7 +162,46 @@ class AddonCard(Card):
         self.btn.style().unpolish(self.btn)
         self.btn.style().polish(self.btn)
         self.btn.setEnabled(not busy)
-        self.btn_cancel.setVisible(busy)
+        self.btn_cancel.setVisible(busy and not self.updating)
+        # a newer add-on version in the signed online list (0.7.0: add-ons no longer update with Swale)
+        self.offer = update_offer(self.addon.id, v.get("active") or getattr(self.addon, "version", "")) if inst else None
+        if self.offer:
+            cur = v.get("active") or getattr(self.addon, "version", "")
+            self.badge.setText(f"⬆  Update available (v{cur} → v{self.offer['version']})")
+            self.badge.setStyleSheet("color:#e0a43a;")
+            self.btn.setObjectName("")           # Remove stays, as a plain secondary button
+            self.btn.style().unpolish(self.btn)
+            self.btn.style().polish(self.btn)
+            self.btn_update.setToolTip("Downloads the newer add-on (checked against its checksum), tests it and keeps "
+                                       "your current version as the one backup. Restart Swale afterwards.")
+        self.btn_update.setVisible(bool(self.offer) and not self.updating)
+        self.btn_update.setEnabled(not busy)
+
+    def update(self) -> None:
+        """Update button: the same download + checksum + install path as Install, on a worker thread."""
+        if self.job is not None or not self.offer:
+            return
+        self.updating = True
+        self.job = _Job(self.addon, update=True)
+        self.job.progress.connect(self._progress)
+        self.job.log.connect(self.tab.raw.append)
+        self.job.finished.connect(self._update_finished)
+        self.bar.setValue(0)
+        self.bar.show()
+        self.state.setText("Starting the update…")
+        self.state.show()
+        self.refresh()
+        self.job.start()
+
+    def _update_finished(self, ok: bool, msg: str) -> None:
+        self.job = None
+        self.updating = False
+        self.bar.hide()
+        self.state.setText(("✔ " if ok else "⚠ Not updated: ") + msg + ("" if ok else " Your current version was kept."))
+        self.state.show()
+        if ok and self.tab.status is not None:
+            self.tab.status.showMessage(msg, 15000)
+        self.refresh()
 
     def _clicked(self) -> None:
         if self.addon.is_installed():
@@ -265,6 +340,25 @@ class AddonsTab(QWidget):
         self.set_third_party(third_party or [], errors or [])
         self.raw = RawLog()
         root.addWidget(self.raw)
+        self._told: set = set()
+        self.check_updates()                                  # cheap: reads the config already on disk
+        QTimer.singleShot(45000, self, self.check_updates)    # after the start-up fetch of a newer config
+
+    def check_updates(self) -> list[str]:
+        """Refresh every card's update badge from the (possibly just fetched) signed config and say
+        so once in the status bar. Returns the ids with an update."""
+        found = []
+        for aid, c in self.cards.items():
+            if c.job is None:
+                c.refresh()
+            if c.offer:
+                found.append(aid)
+        new = [a for a in found if a not in self._told]
+        if new and self.status is not None:
+            self._told.update(new)
+            names = ", ".join(self.cards[a].addon.name for a in new)
+            self.status.showMessage(f"Add-on update available: {names} - see the Add-ons tab.", 15000)
+        return found
 
     def replace_addon(self, old, new) -> None:
         self.addons = [new if a is old else a for a in self.addons]
@@ -277,6 +371,7 @@ class AddonsTab(QWidget):
             if not getattr(c.addon, "available", True) and c.job is None and c.swap_in_real():
                 if c.addon.is_installed():
                     ready.append(c.addon)
+        self.check_updates()
         return ready
 
     def set_third_party(self, names: list[str], errors: list[str]) -> None:

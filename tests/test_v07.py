@@ -186,6 +186,11 @@ def main() -> int:  # noqa: C901
             assert a["version"] == "0.7.0" and len(a["sha256"]) == 64 and \
                 a["url"].endswith(f"/v{V}/swale-addon-{aid}-0.7.0.zip"), a
         assert cfg["addons"]["images"]["min_version"] == "0.7.0"
+        import re as _re
+        for h in cfg["hotfixes"]:          # 0.7.0-1: the Add-ons tab Update button
+            assert h["swale"] == "0.7.0" and int(h["id"]) >= 1 and _re.fullmatch(r"[0-9a-f]{64}", h["sha256"]), h
+            assert h["url"] == f"https://github.com/noxot13/swale/releases/download/v0.7.0/swale-hotfix-0.7.0-{h['id']}.zip"
+        assert cfg["issued"] > "2026-12-01T00:00:00Z"
         # the private key is never in the repository
         hits = [p for p in ROOT.rglob("*private*.key")] + [p for p in ROOT.rglob("*.key") if ".git" not in p.parts]
         assert not hits, hits
@@ -558,6 +563,101 @@ print("OK", ",".join(out))
         finally:
             atab.official_addons = old
         return "ok"
+
+    @check("Add-on update: card shows 'Update available (x → y)' + Update button; update runs off the UI thread, "
+           "keeps one backup, bad checksum keeps the old version; no offer when current / blocked")
+    def _():
+        assert not PKG_ERR, PKG_ERR
+        tree = TMP / "tree-upd"
+        shutil.copytree(ROOT / "swale", tree / "swale",
+                        ignore=lambda d, names: [n for n in names if n == "__pycache__" or
+                                                 (Path(d).name == "official" and n in ("tts", "images"))])
+        home = TMP / "home3"
+        (home / ".config").mkdir(parents=True)
+        data = home / ".local/share/swale"
+        (data / "overrides").mkdir(parents=True)
+        zipf = pk / "swale-addon-tts-0.7.0.zip"
+        old = TMP / "old-tts" / "swale-addon-tts-0.6.0.zip"
+        old.parent.mkdir()
+        with zipfile.ZipFile(zipf) as zi, zipfile.ZipFile(old, "w") as zo:
+            for n in zi.namelist():
+                b = zi.read(n)
+                if n.endswith("addon.json"):
+                    b = json.dumps({**json.loads(b), "version": "0.6.0"}).encode()
+                zo.writestr(n, b)
+        good = {"addons": {"blocklist": [], "tts": {"version": "0.7.0", "min_swale": "0.5.0",
+                                                    "url": "file://" + str(zipf),
+                                                    "sha256": trust.sha256(zipf.read_bytes()),
+                                                    "size": zipf.stat().st_size}}}
+        script = r"""
+import json, os, sys, time
+from pathlib import Path
+from PySide6.QtWidgets import QApplication, QStatusBar
+app = QApplication(["t"])
+from swale.addons import official as o
+from swale.core import remote
+from swale.paths import addon_code_dir, backups_dir, overrides_dir
+from swale.settings import Settings
+from swale.ui import addons_tab as at
+def pump(s, until):
+    end = time.time() + s
+    while time.time() < end:
+        app.processEvents()
+        if until(): return True
+        time.sleep(0.02)
+    return until()
+def cfg(d): (overrides_dir() / "config.json").write_text(json.dumps(d)); remote.config(refresh=True)
+good = json.loads(os.environ["GOOD_CFG"])
+o.install_addon_package(os.environ["OLD_ZIP"])            # "installed 0.6.0", as on a 0.6 -> 0.7 machine
+assert json.loads((addon_code_dir() / "tts/addon.json").read_text())["version"] == "0.6.0"
+o.load_addon("tts")
+from swale.addons.official.tts import TTSAmbienceAddon
+TTSAmbienceAddon.is_installed = lambda self: True                 # as if its Kokoro runtime were set up
+cfg(good)
+st = QStatusBar()
+tab = at.AddonsTab(Settings(Path(os.environ["HOME"]) / "s.json"), st)
+c = tab.cards["tts"]
+assert type(c.addon).__name__ == "TTSAmbienceAddon", type(c.addon)
+assert "Update available (v0.6.0 → v0.7.0)" in c.badge.text(), c.badge.text()
+assert c.btn_update.isVisibleTo(c) and c.btn.text() == "Remove" and "update available" in st.currentMessage(), st.currentMessage()
+assert tab.check_updates() == ["tts"]
+# a bad checksum: nothing changes, old version kept
+bad = json.loads(json.dumps(good)); bad["addons"]["tts"]["sha256"] = "0" * 64
+cfg(bad); c.refresh()
+c.update()
+assert c.job is not None and not c.btn_update.isVisibleTo(c)       # runs on a worker thread, UI stays alive
+assert pump(60, lambda: c.job is None)
+assert "Not updated" in c.state.text() and "checksum" in c.state.text(), c.state.text()
+assert json.loads((addon_code_dir() / "tts/addon.json").read_text())["version"] == "0.6.0"
+# the real update
+cfg(good); c.refresh()
+assert c.btn_update.isVisibleTo(c)
+c.update()
+assert pump(120, lambda: c.job is None)
+assert c.state.text().startswith("✔") and "restart" in c.state.text().lower(), c.state.text()
+assert json.loads((addon_code_dir() / "tts/addon.json").read_text())["version"] == "0.7.0"
+bk = [p for p in backups_dir("addon-tts").iterdir() if p.is_dir()]
+assert len(bk) == 1 and bk[0].name == "0.6.0", bk                  # exactly one backup: the old version
+assert "after restart" in c.ver.text() and "Update available" not in c.badge.text() and not c.btn_update.isVisibleTo(c), (c.ver.text(), c.badge.text())
+# a second update (still 0.6.0 running, 0.7.0 installed) is not offered; blocked / newer-Swale entries aren't either
+assert at.update_offer("tts", "0.7.0") is None and at.update_offer("tts", "0.7.1") is None
+assert at.update_offer("tts", "0.6.0")["version"] == "0.7.0"
+b2 = json.loads(json.dumps(good)); b2["addons"]["blocklist"] = [{"id": "tts", "version": "0.7.0", "why": "x"}]
+cfg(b2); assert at.update_offer("tts", "0.6.0") is None
+b3 = json.loads(json.dumps(good)); b3["addons"]["tts"]["min_swale"] = "99.0"
+cfg(b3); assert at.update_offer("tts", "0.6.0") is None
+assert at.update_offer("nope", "0.1") is None and at.update_offer("tts", None) is None
+tab.shutdown()
+print("OK")
+"""
+        env = dict(HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"), XDG_DATA_HOME=str(data.parent),
+                   GOOD_CFG=json.dumps(good), OLD_ZIP=str(old), QT_QPA_PLATFORM="offscreen",
+                   SWALE_NO_FIRST_RUN="1", SWALE_NO_AUTOUPDATE="1")
+        r = py(script, env, cwd=tree)
+        assert r.returncode == 0 and r.stdout.strip().endswith("OK"), (r.stdout[-600:], r.stderr[-1800:])
+        # and the built-in config already offers it (no network needed): the shipped config names 0.7.0
+        assert json.loads((ROOT / "swale/remote_default.json").read_text())["addons"]["tts"]["version"] == "0.7.0"
+        return "0.6.0 → 0.7.0, 1 backup"
 
     # ================================================================ AI Images
     from swale.addons.official.images import generate, getmodels as gm, gpu, workflows as wf
