@@ -151,10 +151,18 @@ class ComponentsPanel(QWidget):
     def _run(self, fn) -> None:
         self.busy = True
         self._sync_buttons()
+
+        def guarded():
+            # whatever goes wrong, the panel must come back (it used to stay "busy" for good,
+            # with every button greyed out, when a job raised before its "done")
+            try:
+                fn()
+            except Exception as e:  # noqa: BLE001
+                self._sig.emit("done", f"Something went wrong: {e}")
         if self.synchronous:
-            fn()
+            guarded()
         else:
-            threading.Thread(target=fn, daemon=True).start()
+            threading.Thread(target=guarded, daemon=True).start()
 
     def check_all(self) -> None:
         self.info.setText("Checking…")

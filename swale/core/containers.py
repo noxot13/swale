@@ -156,20 +156,37 @@ def _run(cmd: list[str], cancel=None, timeout: float | None = None) -> tuple[boo
         p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace", **kw)
     except OSError as e:
         return False, str(e)
+    import collections
+    import threading
     import time
+    # Read ffmpeg's messages while it works: a pipe nobody reads fills up (64 KB) and then ffmpeg
+    # waits forever - a long re-encode used to hang on "Changing to …" that way.
+    tail_lines: collections.deque = collections.deque(maxlen=200)
+
+    def drain():
+        try:
+            for line in p.stderr:  # type: ignore[union-attr]
+                tail_lines.append(line)
+        except (OSError, ValueError):
+            pass
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
     t0 = time.monotonic()
     while p.poll() is None:
         if cancel is not None and cancel():
             from swale.platform.base import kill_tree
             kill_tree(p)
             p.wait()
+            reader.join(2)
             return False, "Cancelled"
         if timeout and time.monotonic() - t0 > timeout:
             p.kill()
+            p.wait()
+            reader.join(2)
             return False, "Timed out"
         time.sleep(0.1)
-    err = p.stderr.read() if p.stderr else ""
-    tail = [l for l in err.strip().splitlines() if l.strip()]
+    reader.join(5)
+    tail = [l.strip() for l in tail_lines if l.strip()]
     return p.returncode == 0, (tail[-1] if tail else "")
 
 
@@ -189,7 +206,7 @@ def ensure_container(path: str | Path, target: str, log=None, cancel=None) -> tu
     while out.exists():
         out = src.with_name(f"{src.stem} ({n}).{target}")
         n += 1
-    head = ["ffmpeg", "-hide_banner", "-nostdin", "-y", "-i", str(src)]
+    head = ["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-loglevel", "error", "-y", "-i", str(src)]
     if fits(info, target):
         how = "remuxed"
         ok, msg = _run(head + remux_args(info, target) + ["-map_metadata", "0", str(out)], cancel)

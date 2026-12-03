@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import zipfile
 from pathlib import Path
 
@@ -226,7 +227,7 @@ def run_addon_selftest(aid: str, timeout: float = 300) -> tuple[bool, str]:
             "    print('skipped'); raise SystemExit(0)\n"
             "a.activate()\n"
             "print(fn())\n") % (swale_root, aid)
-    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", SWALE_CHILD="1")
     env.pop("SWALE_NO_ADDON_OVERRIDE", None)
     from swale.platform.base import console_python, popen_flags
     try:
@@ -251,7 +252,7 @@ def verify_addon_code(aid: str) -> tuple[bool, str]:
             "assert not o.LOAD_ERRORS, o.LOAD_ERRORS\n"
             "import swale.addons.official.%s as m\n"
             "print(v['running'], v['source'])\n") % (swale_root, aid, aid)
-    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", SWALE_CHILD="1")
     env.pop("SWALE_NO_ADDON_OVERRIDE", None)
     from swale.platform.base import console_python, popen_flags
     try:
@@ -329,7 +330,7 @@ class MissingAddon(OfficialAddon):
             return False
 
     def install(self, progress, log, cancel) -> None:
-        fetch_addon(self.id, progress=lambda p: progress(p, f"Downloading the {self.name} add-on… {p}%"), log=log)
+        fetch_addon(self.id, progress=lambda p: progress(p, download_text(self.name, p)), log=log)
         progress(100, "Add-on downloaded")
 
     def remove(self) -> None:
@@ -370,7 +371,7 @@ def pick_download(aid: str, fetch_json=None) -> dict:
     checked against that release's SHA256SUMS."""
     from swale.core import remote
     info = remote.addon_info(aid)
-    if info.get("url") and _vkey(info.get("min_swale")) <= _vkey(__version__) \
+    if info.get("url") and info.get("sha256") and _vkey(info.get("min_swale")) <= _vkey(__version__) \
             and not _blocked(aid, info.get("version")):
         return {"version": str(info.get("version") or ""), "url": info["url"], "sha256": str(info.get("sha256") or ""),
                 "size": int(info.get("size") or 0)}
@@ -381,8 +382,12 @@ def pick_download(aid: str, fetch_json=None) -> dict:
     if not repo:
         raise PackageError("No download address for add-ons - use Install add-on package… with a file.")
     data = fetch_json(f"https://api.github.com/repos/{repo}/releases/latest")
+    if not isinstance(data, dict):
+        raise PackageError("GitHub sent an answer Swale didn't understand - try again later.")
     best = None
-    for a in data.get("assets", []):
+    for a in data.get("assets") or []:
+        if not isinstance(a, dict):
+            continue
         m = re.match(rf"swale-addon-{re.escape(aid)}-(\d+(?:\.\d+)+)\.zip$", a.get("name", ""))
         if m and not _blocked(aid, m.group(1)) and (best is None or _vkey(m.group(1)) > _vkey(best[0])):
             best = (m.group(1), a)
@@ -395,19 +400,55 @@ def pick_download(aid: str, fetch_json=None) -> dict:
             "size": int(best[1].get("size") or 0)}
 
 
+def download_text(name: str, pct) -> str:
+    """Progress text: after the download, the add-on is checked and test-started, which takes a while."""
+    try:
+        pct = int(pct)
+    except (TypeError, ValueError):
+        pct = 0
+    if pct >= 100:
+        return f"Checking and test-starting the {name} add-on… (this can take a minute)"
+    return f"Downloading the {name} add-on… {pct}%"
+
+
+_FETCH_LOCKS: dict[str, threading.Lock] = {}
+_FETCH_LOCKS_GUARD = threading.Lock()
+
+
+def _fetch_lock(aid: str) -> threading.Lock:
+    with _FETCH_LOCKS_GUARD:
+        return _FETCH_LOCKS.setdefault(aid, threading.Lock())
+
+
 def fetch_addon(aid: str, progress=None, log=None, fetcher=None, fetch_json=None) -> dict:
-    """Download + check + install add-on ``aid``'s code package. Returns its manifest."""
+    """Download + check + install add-on ``aid``'s code package. Returns its manifest.
+    One install per add-on at a time (the start-up restore and an Install/Update click used to
+    run together and replace each other's files); a second one finds the version already there."""
+    with _fetch_lock(aid):
+        return _fetch_addon(aid, progress, log, fetcher, fetch_json)
+
+
+def _fetch_addon(aid: str, progress=None, log=None, fetcher=None, fetch_json=None) -> dict:
     import hashlib
     from swale.core.components import download
     log = log or (lambda m: None)
     pick = pick_download(aid, fetch_json)
+    if not pick.get("sha256"):
+        raise PackageError("Couldn't check the add-on download (no checksum) - nothing was changed.")
+    have = read_manifest(addon_code_dir() / aid)
+    if have and pick.get("version") and str(have.get("version")) == pick["version"]:
+        log(f"{aid} add-on {pick['version']} is already installed.")
+        if progress:
+            progress(100)
+        load_addon(aid)
+        return have
     log(f"{aid} add-on {pick['version']}: {pick['url']}")
     from swale.paths import work_tmp_dir
     with tempfile.TemporaryDirectory(prefix=f"addon-{aid}-", dir=str(work_tmp_dir())) as td:
         z = Path(td) / f"swale-addon-{aid}-{pick['version'] or 'x'}.zip"
         (fetcher or download)(pick["url"], z, progress)
         got = hashlib.sha256(z.read_bytes()).hexdigest()
-        if pick.get("sha256") and got != pick["sha256"].lower():
+        if got != pick["sha256"].lower():
             raise PackageError("The add-on download is damaged (checksum) - nothing was changed.")
         man = install_addon_package(z, expect_id=aid)
     load_addon(aid)

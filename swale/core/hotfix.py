@@ -58,6 +58,26 @@ def _write_state(d: Path, st: dict) -> None:
         pass
 
 
+def _removed_path() -> Path:
+    return version_root() / "removed.json"
+
+
+def removed_ids() -> set[int]:
+    """Hot-fixes you removed by hand: never installed again by themselves (a newer one still is)."""
+    try:
+        return {int(x) for x in json.loads(_removed_path().read_text(encoding="utf-8"))}
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+def _set_removed(ids: set[int]) -> None:
+    try:
+        _removed_path().parent.mkdir(parents=True, exist_ok=True)
+        _removed_path().write_text(json.dumps(sorted(ids)), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def installed() -> list[dict]:
     """Hot-fixes for this version, newest first: {id, about, status, dir}."""
     out = []
@@ -130,7 +150,7 @@ def self_check(d: Path, modules: list[str], timeout: float = 120) -> tuple[bool,
     code = ("import sys; sys.path.insert(0, %r)\nimport swale, importlib\n"
             "assert swale.HOTFIX, 'not applied'\n"
             "for m in %r: importlib.import_module(m)\nprint('ok', swale.HOTFIX)\n") % (root, modules)
-    env = dict(os.environ, SWALE_HOTFIX_TRIAL=str(d), QT_QPA_PLATFORM="offscreen")
+    env = dict(os.environ, SWALE_HOTFIX_TRIAL=str(d), QT_QPA_PLATFORM="offscreen", SWALE_CHILD="1")
     from swale.platform.base import console_python, popen_flags
     try:
         r = subprocess.run([console_python(), "-c", code], capture_output=True, text=True, timeout=timeout, env=env,
@@ -171,6 +191,8 @@ def install(zip_path: str | Path) -> dict:
         _write_state(dest, {"status": "trial", "starts": 0, "installed": time.time()})
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+    if hid in removed_ids():                    # installed on purpose: forget that it was removed
+        _set_removed(removed_ids() - {hid})
     # older hot-fixes for this version are replaced by the new one; keep just one previous for rollback
     for h in installed()[2:]:
         shutil.rmtree(h["dir"], ignore_errors=True)
@@ -178,14 +200,31 @@ def install(zip_path: str | Path) -> dict:
 
 
 def remove(hid: int | None = None) -> str:
-    """Roll back: drop the active hot-fix (the previous one, if kept, takes over)."""
-    h = active() if hid is None else next((x for x in installed() if x["id"] == hid), None)
+    """Roll back: drop the active hot-fix (the previous one, if kept, takes over). With nothing
+    active, the newest installed one goes (also one that was switched off after a bad start).
+    A removed hot-fix is remembered, so the online list doesn't install it again by itself."""
+    if hid is None:
+        h = active() or next(iter(installed()), None)
+    else:
+        h = next((x for x in installed() if x["id"] == hid), None)
     if not h:
-        raise HotfixError("No hot-fix is in use.")
+        raise HotfixError("No hot-fix is installed.")
     shutil.rmtree(h["dir"], ignore_errors=True)
+    _set_removed(removed_ids() | {int(h["id"])})
     nxt = active()
     return (f"Hot-fix {h['id']} removed" + (f" - hot-fix {nxt['id']} is used after a restart." if nxt else
                                              " - Swale's shipped code is used after a restart."))
+
+
+def retry(hid: int | None = None) -> str:
+    """Give a hot-fix that was switched off (didn't start cleanly) another two tries."""
+    h = next((x for x in installed() if hid is None or x["id"] == hid), None)
+    if not h:
+        raise HotfixError("No hot-fix is installed.")
+    st = _state(h["dir"])
+    st.update(status="trial", starts=0)
+    _write_state(h["dir"], st)
+    return f"Hot-fix {h['id']} is switched on again - restart Swale to use it."
 
 
 def mark_good() -> None:
@@ -212,7 +251,7 @@ def housekeeping() -> None:
 def pending_from_remote() -> dict | None:
     """The newest signed hot-fix the online config lists for this version that isn't installed."""
     from swale.core import remote
-    have = {h["id"] for h in installed()}
+    have = {h["id"] for h in installed()} | removed_ids()
     best = None
     for h in remote.get("hotfixes") or []:
         if not isinstance(h, dict) or str(h.get("swale")) != __version__ or not h.get("url"):

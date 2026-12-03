@@ -25,6 +25,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -347,6 +348,9 @@ class QueueManager(QObject):
         self._stop = threading.Event()
         self._proc: subprocess.Popen | None = None
         self._expanding = 0
+        self._save_lock = threading.Lock()   # one writer at a time (worker, GUI and link-reader threads)
+        self._save_error = ""
+        self._restart = False                # Resume pressed while a pausing worker was still finishing
         self.load()
 
     # ---- persistence ---------------------------------------------------
@@ -366,11 +370,28 @@ class QueueManager(QObject):
             self.items.append(it)
 
     def save(self) -> None:
+        """Write queue.json. Several threads save (the worker, the GUI, the link reader): the writes
+        are serialised and each uses its own temporary file, and a failed write (disk full, folder
+        gone) is reported instead of killing the thread that asked for it."""
         with self._lock:
             data = [asdict(i) for i in self.items]
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-        tmp.replace(self.path)
+        text = json.dumps(data, indent=1)
+        with self._save_lock:
+            tmp = self.path.with_name(f"{self.path.stem}.{os.getpid()}.{threading.get_ident()}.tmp")
+            try:
+                tmp.write_text(text, encoding="utf-8")
+                os.replace(tmp, self.path)
+                self._save_error = ""
+            except OSError as e:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                msg = f"Couldn't save the download queue ({e})."
+                if msg != self._save_error:          # say it once, not on every progress save
+                    self._save_error = msg
+                    self.log.emit(msg)
+                    self.message.emit(msg)
 
     # ---- queries -------------------------------------------------------
     def get(self, item_id: str) -> QueueItem | None:
@@ -393,20 +414,27 @@ class QueueManager(QObject):
         urls = [u.strip() for u in urls if u.strip() and not u.strip().startswith("#")]
         if not urls:
             return
-        self._expanding += 1
+        with self._lock:
+            self._expanding += 1
         self.message.emit(f"Reading {len(urls)} link(s)...")
         threading.Thread(target=self._expand_all, args=(urls, dict(opts), autostart), daemon=True).start()
 
     def _expand_all(self, urls, opts, autostart):
         try:
             for u in urls:
-                for it in self._expand(u, opts):
-                    with self._lock:
-                        self.items.append(it)
+                try:
+                    found = self._expand(u, opts)
+                except Exception as e:  # noqa: BLE001 - one odd link never loses the others
+                    self.log.emit(f"Couldn't read {u} ({e}) - added as a single link.")
+                    found = [QueueItem(url=u, title=u, fresh=True, kind=opts.get("kind", "audio"),
+                                       quality=str(opts.get("quality", "320")), out_dir=opts.get("out_dir", ""))]
+                with self._lock:
+                    self.items.extend(found)
                 self.save()
                 self.changed.emit()
         finally:
-            self._expanding -= 1
+            with self._lock:
+                self._expanding -= 1
         self.message.emit("Links added to the queue.")
         if autostart:
             self.start()
@@ -479,7 +507,11 @@ class QueueManager(QObject):
                 if i.status == PAUSED:
                     i.status, i.detail = QUEUED, ""
             if self.running and self._stop.is_set():
-                self._worker.join(timeout=5)  # let a pausing worker finish
+                # a pausing worker is still finishing: it starts the queue again as it ends
+                # (waiting for it here froze the window while holding the lock it needs)
+                self._restart = True
+                self.changed.emit()
+                return
             if self.running:
                 return
             self._stop.clear()
@@ -534,20 +566,32 @@ class QueueManager(QObject):
 
     def clear_all(self) -> int:
         """Empty the whole queue: stop the running download, delete unfinished partial files
-        (.part / work folders) and remove every row. Finished files are never deleted."""
+        (.part / work folders) and remove every row. Finished files are never deleted.
+        Waits at most 2 s for the download to stop; if it takes longer, its partial files are
+        deleted in the background once it has stopped (the window never hangs on it)."""
+        self._restart = False
         self._stop.set()
         self._kill_proc()
         w = self._worker
         if w and w.is_alive() and w is not threading.current_thread():
-            w.join(timeout=10)
+            w.join(timeout=2)
         with self._lock:
             items, self.items = self.items, []
-        n = 0
-        for it in items:
-            if it.status != DONE:
-                n += len(delete_partials(it))
         self.save()
         self.changed.emit()
+        unfinished = [it for it in items if it.status != DONE]
+
+        def tidy() -> int:
+            if w and w.is_alive() and w is not threading.current_thread():
+                w.join(timeout=60)
+            return sum(len(delete_partials(it)) for it in unfinished)
+        if w and w.is_alive():
+            def later():
+                n = tidy()
+                self.message.emit("Queue cleared." + (f" Deleted {n} unfinished download(s)." if n else ""))
+            threading.Thread(target=later, daemon=True).start()
+            return 0
+        n = tidy()
         self.message.emit("Queue cleared." + (f" Deleted {n} unfinished download(s)." if n else ""))
         return n
 
@@ -620,7 +664,27 @@ class QueueManager(QObject):
                         self.item_updated.emit(item.id)
                         if self._stop.wait(delay):
                             break
-                ok = self._download(item)
+                try:
+                    ok = self._download(item)
+                except Exception as e:  # noqa: BLE001 - one item never stops the whole queue silently
+                    ok = False
+                    try:
+                        self._kill_proc()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    self._proc = None
+                    if self._stop.is_set():
+                        item.status, item.detail = PAUSED, "Paused"
+                    else:
+                        fe = FriendlyError("internal", "Couldn't download this item",
+                                           f"Swale hit a problem with this item: {e}",
+                                           "Check that the output folder exists and can be written to "
+                                           "(an unplugged drive or a full disk), then press Retry failed.",
+                                           [], raw=traceback.format_exc(limit=6))
+                        item.status, item.error, item.detail = FAILED, asdict(fe), fe.title
+                        self.log.emit(f"[queue] {item.title or item.url}: {e}")
+                        self.friendly_error.emit(fe)
+                    self.item_updated.emit(item.id)
                 last_was_playlist = item.from_playlist
                 self.save()
                 if (not ok and item.status == RATE_LIMITED
@@ -652,11 +716,24 @@ class QueueManager(QObject):
                     break
         finally:
             self._current_id = None
+            restart = self._restart
+            self._restart = False
+            with self._lock:   # never leave a row looking busy when nothing works on it any more
+                for i in self.items:
+                    if i.status in ACTIVE:
+                        i.status, i.detail = PAUSED, "Interrupted - press Resume"
+            try:
+                self.save()
+            except Exception:  # noqa: BLE001
+                pass
             self.running_changed.emit(False)
             c = self.counts()
             if not self._stop.is_set():
                 self.message.emit(f"Queue finished: {c.get(DONE, 0)} done, {c.get(FAILED, 0)} failed, "
                                   f"{c.get(RATE_LIMITED, 0)} rate-limited.")
+            if restart:
+                self._worker = None
+                self.start()
 
     def _download(self, item: QueueItem) -> bool:
         if item.helper == "page":

@@ -83,11 +83,22 @@ class Settings:
         self.path = path or (config_dir() / "settings.json")
         self._lock = threading.Lock()
         self._data: dict[str, Any] = dict(DEFAULTS)
-        saved: dict[str, Any] = {}
-        try:
-            saved = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            saved = {}
+        self._written = ""                  # the text last written / read (save() skips identical writes)
+        self.load_note = ""                 # set when settings.json was damaged and a backup was used
+        saved = self._read(self.path)
+        if saved is None and self.path.exists():
+            # damaged (half-written, edited by hand ...): keep a copy, use the last good backup
+            try:
+                import time as _t
+                bad = self.path.with_name(f"settings.damaged-{_t.strftime('%Y%m%d-%H%M%S')}.json")
+                self.path.replace(bad)
+            except OSError:
+                bad = None
+            saved = self._read(self._bak_path())
+            self.load_note = ("Your settings file was damaged" + (f" (kept as {bad.name})" if bad else "")
+                              + ("; the last good copy was used." if saved is not None else
+                                 "; Swale started with its default settings."))
+        saved = saved or {}
         self._data.update(saved)
         dirty = self._migrate(saved)
         # Folder defaults: look up the OS user folders once, only if missing.
@@ -103,10 +114,29 @@ class Settings:
             except OSError:
                 pass
 
+    def _bak_path(self) -> Path:
+        return self.path.with_name(self.path.name + ".bak")
+
+    @staticmethod
+    def _read(p: Path) -> dict | None:
+        """The saved settings, or None when the file is missing or not a JSON object."""
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return d if isinstance(d, dict) else None
+
+    @staticmethod
+    def _version(saved: dict) -> int:
+        try:
+            return int(saved.get("settings_version", 1))
+        except (TypeError, ValueError):
+            return 1
+
     def _migrate(self, saved: dict) -> bool:
-        if not saved or int(saved.get("settings_version", 1)) >= SETTINGS_VERSION:
+        if not saved or self._version(saved) >= SETTINGS_VERSION:
             return False
-        if int(saved.get("settings_version", 1)) >= 2:          # v2 -> v3 (Swale 0.4)
+        if self._version(saved) >= 2:          # v2 -> v3 (Swale 0.4)
             q = str(saved.get("dl_audio_quality", ""))
             if q.isdigit():
                 self._data["dl_audio_quality"] = f"mp3_{q}"
@@ -141,7 +171,7 @@ class Settings:
         """Swale 0.5: the Downloader's defaults became Original audio and Best available video in
         its Original (as served) container. Settings still on the old defaults (MP3 320 / MP4)
         move to the new ones; anything else someone picked stays as it was."""
-        if int(saved.get("settings_version", 1)) >= 4:
+        if self._version(saved) >= 4:
             return
         if str(self._data.get("dl_audio_quality")) in ("mp3_320", "320"):
             self._data["dl_audio_quality"] = DEFAULTS["dl_audio_quality"]
@@ -156,8 +186,23 @@ class Settings:
         with self._lock:
             self._data[key] = value
 
-    def save(self) -> None:
+    def save(self) -> bool:
+        """Write settings.json (atomically). Nothing is written when nothing changed since the last
+        write; the previous file is kept as settings.json.bak. Returns True when it wrote."""
         with self._lock:
+            text = json.dumps(self._data, indent=2, default=str)
+            if text == self._written and self.path.exists():
+                return False
             tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self._data, indent=2), encoding="utf-8")
+            tmp.write_text(text, encoding="utf-8")
+            if self.path.exists():
+                try:
+                    import shutil
+                    shutil.copyfile(self.path, self._bak_path())
+                except OSError:
+                    pass
             tmp.replace(self.path)
+            self._written = text
+            return True
+
+    save_if_changed = save

@@ -75,7 +75,14 @@ class UpdateDialog(QDialog):
         self.b.checked.connect(self._on_checked)
         self.b.progress.connect(self.bar.setValue)
         self.b.done.connect(self._on_done)
-        threading.Thread(target=lambda: self.b.checked.emit(checker()), daemon=True).start()
+        def check():
+            # the dialog used to sit on "Checking…" for good when the check itself raised
+            try:
+                info = checker()
+            except Exception as e:  # noqa: BLE001
+                info = au.UpdateInfo("error", f"The update check failed ({e}). Try again later.")
+            self.b.checked.emit(info)
+        threading.Thread(target=check, daemon=True).start()
 
     # Wrapped labels don't grow a dialog on their own: give each one the height its text
     # needs at the current width, then let the dialog resize (fixes clipped text).

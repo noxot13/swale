@@ -17,6 +17,7 @@ AUR and source installs never use this (pacman / git own their files).
 """
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import re
@@ -102,12 +103,53 @@ def mark_good() -> bool:
     """Called once the main window has been open for a few seconds."""
     if not running_overlay():
         return False
+    # only the core that is actually running can confirm itself: when a newer core was installed
+    # meanwhile (Check for updates, not restarted yet), closing this Swale says nothing about it
+    if installed_version() != swale.__version__ or not _same_path(core_root() / "swale",
+                                                                 getattr(swale, "CORE_OVERLAY", "")):
+        return False
     st = state()
+    if st.get("version") not in (None, swale.__version__):
+        return False
     if st.get("status") == "good":
         return False
     st.update(status="good", good_since=time.time())
     _write_state(st)
     return True
+
+
+def _same_path(a, b) -> bool:
+    try:
+        return bool(b) and os.path.normcase(os.path.realpath(str(a))) in (
+            os.path.normcase(os.path.realpath(str(b))),
+            os.path.normcase(os.path.realpath(os.path.join(str(b), "swale"))))
+    except OSError:
+        return False
+
+
+def _repoint_running(old: Path, new: Path) -> None:
+    """The running Swale imports the rest of its code lazily from the core folder. When that
+    folder moves (it becomes the backup), point the already-loaded packages at its new place so
+    the rest of this session keeps working until the restart."""
+    old_s, new_s = os.path.normcase(str(old)), str(new)
+    for name, mod in list(sys.modules.items()):
+        if not (name == "swale" or name.startswith("swale.")):
+            continue
+        paths = getattr(mod, "__path__", None)
+        if paths is None:
+            continue
+        fixed = []
+        for p in list(paths):
+            np = os.path.normcase(str(p))
+            fixed.append(new_s + str(p)[len(old_s):] if np.startswith(old_s) else p)
+        try:
+            mod.__path__[:] = fixed
+        except TypeError:
+            try:
+                mod.__path__ = fixed
+            except Exception:  # noqa: BLE001
+                pass
+    importlib.invalidate_caches()
 
 
 def housekeeping() -> str | None:
@@ -162,7 +204,7 @@ def verify(folder: Path) -> tuple[bool, str]:
             "import swale, swale.app, swale.core.components\n"
             "assert swale.__file__.startswith(%r), swale.__file__\n"
             "print(swale.__version__)\n") % (str(folder), str(folder))
-    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", SWALE_NO_CORE_UPDATE="1")
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", SWALE_NO_CORE_UPDATE="1", SWALE_CHILD="1")
     env.pop("PYTHONPATH", None)
     try:
         r = subprocess.run([console_python(), "-I", "-c", code], capture_output=True, text=True, timeout=120,
@@ -195,9 +237,12 @@ def install_package(zip_path: Path, expect_version: str | None = None, m: str | 
             shutil.rmtree(root, ignore_errors=True)   # same version / one that never started: no backup
         if root.exists():
             bdir = backups_dir("swale-core")
+            running_here = running_overlay() and _same_path(root / "swale", getattr(swale, "CORE_OVERLAY", ""))
             shutil.rmtree(bdir, ignore_errors=True)              # keep exactly one backup
             bdir.mkdir(parents=True, exist_ok=True)
             shutil.move(str(root), str(bdir / (old or "previous")))
+            if running_here:    # this Swale runs from the folder that just moved
+                _repoint_running(root, bdir / (old or "previous"))
         (stage / "state.json").write_text(json.dumps({"version": ver, "status": "trial", "starts": 0}),
                                           encoding="utf-8")
         shutil.move(str(stage), str(root))
@@ -227,7 +272,9 @@ def restart() -> None:
     target = os.environ.get("APPIMAGE") or os.environ.get("SWALE_EXE")
     if target:
         from swale.platform.base import popen_flags
-        subprocess.Popen([target], start_new_session=(sys.platform != "win32"), **popen_flags())
+        env = {k: v for k, v in os.environ.items() if k != "SWALE_CHILD"}
+        subprocess.Popen([target, "--restarted"], start_new_session=(sys.platform != "win32"), env=env,
+                         **popen_flags())
 
 
 # ---- building a core package (packaging/make-core-package.py) --------------------------------

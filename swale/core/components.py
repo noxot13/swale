@@ -13,6 +13,7 @@ Backups: <data>/swale/backups/<component>/<version>/...
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -25,6 +26,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 import zipfile
 from dataclasses import dataclass, field
@@ -81,7 +83,11 @@ def download(url: str, dest: Path, progress: Progress | None = None, timeout: fl
             f.write(chunk)
             done += len(chunk)
             if progress and total:
-                progress(int(done * 100 / total))
+                progress(min(99, int(done * 100 / total)))
+    if total and done != total:              # the connection dropped part-way
+        raise UpdateError("The download was incomplete - please try again.")
+    if progress:
+        progress(100)
     return dest
 
 
@@ -201,6 +207,46 @@ class Component:
 
     def self_check(self) -> tuple[bool, str]:
         return True, ""
+
+    # ---- checked downloads (0.8.0) ------------------------------------------------------
+    # names of the checksum files the upstream projects publish next to their downloads
+    SUM_NAMES = ("SHA2-256SUMS", "SHA256SUMS", "sha256sums.txt", "checksums.sha256")
+
+    def find_checksum(self, assets, name: str) -> str:
+        """URL of the checksum file for download ``name`` in a release's asset list ('' = none)."""
+        assets = [a for a in (assets or []) if isinstance(a, dict)]
+        for want in (f"{name}.sha256", f"{name}.sha256sum", *self.SUM_NAMES):
+            a = next((x for x in assets if x.get("name") == want), None)
+            if a and a.get("browser_download_url"):
+                return a["browser_download_url"]
+        return ""
+
+    def fetch_checked(self, res: CheckResult, dest: Path, progress: Progress | None) -> Path:
+        """Download res.url to dest; when the release publishes a checksum, the file must match it
+        (a damaged or swapped download is refused before anything is replaced)."""
+        self.fetcher(res.url, dest, progress)
+        sum_url = (res.extra or {}).get("sha_url") or ""
+        if not sum_url:
+            return dest
+        try:
+            req = urllib.request.Request(sum_url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                text = r.read(1 << 20).decode(errors="replace")
+        except OSError as e:
+            raise UpdateError(f"Couldn't fetch the checksum for the {self.name} download ({e}) - "
+                              "nothing was changed, try again later.") from e
+        from swale.core.app_update import parse_sha_list
+        name = Path(urllib.parse.urlparse(res.url).path).name
+        want = parse_sha_list(text, name, single_ok=not sum_url.rsplit("/", 1)[-1].startswith(self.SUM_NAMES))
+        if not want:
+            raise UpdateError(f"The {self.name} release has no checksum for {name} - nothing was changed.")
+        h = hashlib.sha256()
+        with open(dest, "rb") as f:
+            for b in iter(lambda: f.read(1 << 20), b""):
+                h.update(b)
+        if h.hexdigest() != want:
+            raise UpdateError(f"The {self.name} download is damaged (checksum) - nothing was changed.")
+        return dest
 
     # ---- backups -----------------------------------------------------------------------
     @property
@@ -370,12 +416,13 @@ class YtdlpComponent(Component):
         cur = self.current()[0]
         st = "update" if not cur or is_newer(tag, cur) else "current"
         self.last = CheckResult(tag, int(a.get("size") or 0), a["browser_download_url"], st,
-                                f"yt-dlp {tag} is available." if st == "update" else f"yt-dlp {cur} is up to date.")
+                                f"yt-dlp {tag} is available." if st == "update" else f"yt-dlp {cur} is up to date.",
+                                {"sha_url": self.find_checksum(data.get("assets"), name)})
         return self.last
 
     def install(self, res, workdir, progress, log):
         tmp = workdir / ("yt-dlp" + EXE)
-        self.fetcher(res.url, tmp, progress)
+        self.fetch_checked(res, tmp, progress)
         _make_exec(tmp)
         dest = self._path()
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -434,12 +481,13 @@ class DenoComponent(Component):
         cur = self.current()[0]
         st = "update" if not cur or is_newer(tag, cur) else "current"
         self.last = CheckResult(tag, int(a.get("size") or 0), a["browser_download_url"], st,
-                                f"deno {tag} is available." if st == "update" else f"deno {cur} is up to date.")
+                                f"deno {tag} is available." if st == "update" else f"deno {cur} is up to date.",
+                                {"sha_url": self.find_checksum(data.get("assets"), name)})
         return self.last
 
     def install(self, res, workdir, progress, log):
         z = workdir / "deno.zip"
-        self.fetcher(res.url, z, progress)
+        self.fetch_checked(res, z, progress)
         with zipfile.ZipFile(z) as zf:
             member = next((n for n in zf.namelist() if Path(n).name == "deno" + EXE), None)
             if not member:
@@ -510,12 +558,13 @@ class FfmpegComponent(Component):
         cur = self.current()[0]
         st = "update" if not cur or is_newer(ver, cur) else "current"
         self.last = CheckResult(ver, int(a.get("size") or 0), a["browser_download_url"], st,
-                                f"ffmpeg {ver} is available." if st == "update" else f"ffmpeg {cur} is up to date.")
+                                f"ffmpeg {ver} is available." if st == "update" else f"ffmpeg {cur} is up to date.",
+                                {"sha_url": self.find_checksum(data.get("assets"), a.get("name", ""))})
         return self.last
 
     def install(self, res, workdir, progress, log):
         arc = workdir / Path(res.url).name
-        self.fetcher(res.url, arc, progress)
+        self.fetch_checked(res, arc, progress)
         found: dict[str, bytes] = {}
         names = {t + EXE for t in self.TOOLS}
         if arc.suffix == ".zip":

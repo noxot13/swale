@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,6 +31,16 @@ Log = Callable[[str], None]
 
 class InstallCancelled(Exception):
     pass
+
+
+def range_total(err) -> int | None:
+    """The full size a server reports with "416 Range Not Satisfiable" (Content-Range: bytes */N)."""
+    try:
+        cr = (err.headers or {}).get("Content-Range") or ""
+        tail = cr.rsplit("/", 1)[1].strip()
+        return int(tail) if tail.isdigit() else None
+    except (AttributeError, IndexError, ValueError):
+        return None
 
 
 @dataclass
@@ -285,7 +296,7 @@ class OfficialAddon(SwaleAddon):
         return p.wait(), "\n".join(lines[-80:])
 
     @staticmethod
-    def _download(m: ModelFile, cb, cancel: threading.Event, log: Log) -> None:
+    def _download(m: ModelFile, cb, cancel: threading.Event, log: Log, _retry: bool = True) -> None:
         m.path.parent.mkdir(parents=True, exist_ok=True)
         part = Path(str(m.path) + ".part")
         have = part.stat().st_size if part.exists() else 0
@@ -294,7 +305,24 @@ class OfficialAddon(SwaleAddon):
             headers["Range"] = f"bytes={have}-"
         log(f"Downloading {m.url}" + (f" (resuming at {have / 1e6:.0f} MB)" if have else ""))
         req = urllib.request.Request(m.url, headers=headers)
-        with urllib.request.urlopen(req, timeout=60) as r:
+        try:
+            r = urllib.request.urlopen(req, timeout=60)
+        except urllib.error.HTTPError as e:
+            # "416": the .part file already holds everything (a finished download that wasn't moved
+            # into place) or more than the file has - it used to fail like this on every try
+            if e.code != 416 or not have:
+                raise
+            full = range_total(e)
+            if full == have and have >= m.min_bytes:
+                os.replace(part, m.path)
+                cb(have)
+                return
+            part.unlink(missing_ok=True)
+            if not _retry:
+                raise
+            log(f"{m.path.name}: the half-finished download didn't fit - starting it again.")
+            return OfficialAddon._download(m, cb, cancel, log, _retry=False)
+        with r:
             if have and r.status != 206:
                 have = 0  # server ignored the range: start over
             total = int(r.headers.get("Content-Length") or 0) + have

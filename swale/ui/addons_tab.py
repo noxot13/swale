@@ -53,9 +53,9 @@ class _Job(QObject):
         def run():
             try:
                 if self.update:
-                    from swale.addons.official import fetch_addon
+                    from swale.addons.official import download_text, fetch_addon
                     man = fetch_addon(self.addon.id, progress=lambda p: self.progress.emit(
-                        p, f"Downloading the {self.addon.name} update… {p}%"), log=self.log.emit)
+                        p, download_text(self.addon.name, p)), log=self.log.emit)
                     self.finished.emit(True, f"{self.addon.name} {man['version']} is installed - restart Swale to use it.")
                     return
                 self.addon.install(lambda p, t: self.progress.emit(p, t), self.log.emit, self.cancel)
@@ -342,7 +342,27 @@ class AddonsTab(QWidget):
         root.addWidget(self.raw)
         self._told: set = set()
         self.check_updates()                                  # cheap: reads the config already on disk
-        QTimer.singleShot(45000, self, self.check_updates)    # after the start-up fetch of a newer config
+        # look again whenever a newer online list arrives (start-up fetch, the 12-hourly check,
+        # Settings → Check now) - it used to be one look 45 s after start-up only
+        self._seen_gen = self._remote_gen()
+        self._gen_timer = QTimer(self)
+        self._gen_timer.setInterval(10_000)
+        self._gen_timer.timeout.connect(self._maybe_recheck)
+        self._gen_timer.start()
+
+    @staticmethod
+    def _remote_gen() -> int:
+        try:
+            from swale.core import remote
+            return remote.generation()
+        except Exception:  # noqa: BLE001
+            return -1
+
+    def _maybe_recheck(self) -> None:
+        g = self._remote_gen()
+        if g != self._seen_gen:
+            self._seen_gen = g
+            self.check_updates()
 
     def check_updates(self) -> list[str]:
         """Refresh every card's update badge from the (possibly just fetched) signed config and say

@@ -1,5 +1,5 @@
 """Swale - a calm little media toolkit (download, record, convert)."""
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 APP_NAME = "Swale"
 APP_ID = "swale"
 # GitHub "owner/repo" used for update checks. Override with SWALE_GITHUB_REPO if needed.
@@ -62,8 +62,10 @@ def _core_overlay():  # noqa: C901 - kept self-contained on purpose (runs before
         state = {"version": man["version"], "status": "trial", "starts": 0}
     if state.get("status") == "bad":
         return ("failed", man["version"])
-    # only real (window) starts count; `swale --version` / `--check` exit at once by design
-    quick = any(a in ("--version", "--check", "-h", "--help") for a in sys.argv[1:])
+    # only real (window) starts count; `swale --version` / `--check` exit at once by design, and
+    # helper processes Swale starts itself (self-checks, the Windows recorder helper) set SWALE_CHILD
+    quick = any(a in ("--version", "--check", "-h", "--help") for a in sys.argv[1:]) or bool(
+        os.environ.get("SWALE_CHILD"))
     if state.get("status") != "good" and not quick:
         state["starts"] = int(state.get("starts", 0)) + 1
         if state["starts"] > 2:                 # started twice without ever opening properly
@@ -134,7 +136,8 @@ def _apply_hotfix():  # noqa: C901 - self-contained on purpose (runs before the 
         except OSError:
             return None
     failed = 0
-    quick = any(a in ("--version", "--check", "-h", "--help") for a in sys.argv[1:])
+    quick = any(a in ("--version", "--check", "-h", "--help") for a in sys.argv[1:]) or bool(
+        os.environ.get("SWALE_CHILD"))
     for d in dirs:
         try:
             with open(os.path.join(d, "hotfix.json"), "rb") as f:
@@ -165,7 +168,7 @@ def _apply_hotfix():  # noqa: C901 - self-contained on purpose (runs before the 
                         json.dump(state, f)
                 except OSError:
                     pass
-                if state["status"] == "bad":
+                if state.get("status") == "bad":      # (state.json may be missing: no KeyError)
                     failed = failed or int(man.get("id", 0))
                     continue
         try:

@@ -14,6 +14,7 @@ and finished files get artist / title / album + cover art embedded.
 from __future__ import annotations
 
 import array
+import collections
 import math
 import os
 import re
@@ -218,6 +219,8 @@ class Recorder(QObject):
         meta_provider: callable returning TrackInfo | None (defaults to the OS now-playing).
         Both exist so the logic can be tested without real audio or players."""
         if self.running:
+            if self._stop.is_set():   # the last recording is still being finished / saved
+                self.hint.emit("Still saving the last recording - press Record again in a moment.")
             return
         plat = get_platform()
         try:
@@ -225,14 +228,16 @@ class Recorder(QObject):
         except (NotImplementedError, RuntimeError) as e:
             self.error.emit(str(e))
             return
-        self._stop.clear()
+        # a fresh stop flag per recording: a now-playing poller left over from the last one
+        # keeps its own (set) flag and ends, instead of being revived by clear()
+        self._stop = stop = threading.Event()
         self.saved = []
         self._now = None
         self._meta_provider = meta_provider or plat.now_playing
         if cfg.mpris_names and (meta_provider or plat.now_playing_methods()):
-            self._meta_thread = threading.Thread(target=self._poll_meta, daemon=True)
+            self._meta_thread = threading.Thread(target=self._poll_meta, args=(stop,), daemon=True)
             self._meta_thread.start()
-        self._thread = threading.Thread(target=self._run, args=(cfg, cmd), daemon=True)
+        self._thread = threading.Thread(target=self._run, args=(cfg, cmd, stop), daemon=True)
         self._thread.start()
         self.running_changed.emit(True)
 
@@ -247,30 +252,46 @@ class Recorder(QObject):
         if self._thread:
             self._thread.join(timeout)
 
-    def _poll_meta(self) -> None:
-        while not self._stop.is_set():
+    def _poll_meta(self, stop: threading.Event | None = None) -> None:
+        stop = stop or self._stop
+        while not stop.is_set():
             try:
                 info = self._meta_provider()
             except Exception:  # noqa: BLE001
                 info = None
             with self._now_lock:
                 self._now = info if (info and info.title) else None
-            self._stop.wait(self.poll_interval)
+            stop.wait(self.poll_interval)
 
     def _current_meta(self) -> TrackInfo | None:
         with self._now_lock:
             return self._now
 
-    def _run(self, cfg: RecorderConfig, cmd: list[str]) -> None:
+    def _run(self, cfg: RecorderConfig, cmd: list[str], stop: threading.Event | None = None) -> None:
+        stop = stop or self._stop
         kw = popen_flags()
         if os.name == "posix":
             kw["start_new_session"] = True
         try:
-            self._proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw)
+            self._proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                          env=dict(os.environ, SWALE_CHILD="1"), **kw)
         except OSError as e:
             self.error.emit(f"Couldn't start audio capture: {e}")
             self.running_changed.emit(False)
             return
+        # read the capture program's messages as they come: a chatty one (pw-record / parec
+        # warnings) used to fill the pipe and stall the recording
+        err_tail: collections.deque[bytes] = collections.deque(maxlen=64)
+        proc = self._proc
+
+        def drain():
+            try:
+                for line in iter(proc.stderr.readline, b""):  # type: ignore[union-attr]
+                    err_tail.append(line)
+            except (OSError, ValueError):
+                pass
+        drainer = threading.Thread(target=drain, daemon=True)
+        drainer.start()
         self.status.emit("Listening - waiting for sound")
         t0 = time.monotonic()
         track: _Track | None = None
@@ -282,7 +303,7 @@ class Recorder(QObject):
         hinted = False
         buf = b""
         try:
-            while not self._stop.is_set():
+            while not stop.is_set():
                 data = self._proc.stdout.read(CHUNK_BYTES)  # type: ignore[union-attr]
                 if not data:
                     break
@@ -352,15 +373,15 @@ class Recorder(QObject):
             if track is not None:
                 self._close(track, cfg, final=True)
             self._kill()
-            err = b""
             try:
-                err = self._proc.stderr.read() if self._proc and self._proc.stderr else b""  # type: ignore[union-attr]
-                self._proc.wait(timeout=5)
+                proc.wait(timeout=5)
             except Exception:  # noqa: BLE001
                 pass
-            if err and not self.saved and not self._stop.is_set():
+            drainer.join(2)
+            err = b"".join(err_tail)
+            if err and not self.saved and not stop.is_set():
                 self.error.emit(err.decode(errors="replace").strip()[-400:])
-            self._stop.set()  # also ends the now-playing poller
+            stop.set()  # also ends the now-playing poller
             self.status.emit("Stopped")
             self.running_changed.emit(False)
 

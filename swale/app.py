@@ -126,6 +126,10 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(900, self.maybe_prompt_shortcut)
         self.sync_appimage_launcher()
         self._core_housekeeping()
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.setInterval(10_000)
+        self._autosave_timer.timeout.connect(self.autosave)
+        self._autosave_timer.start()
 
     # ---- sidebar --------------------------------------------------------------
     def _build_sidebar(self) -> QWidget:
@@ -300,6 +304,8 @@ class MainWindow(QMainWindow):
         except Exception:  # noqa: BLE001
             pass
         notes: list[str] = []
+        if getattr(self.s, "load_note", ""):
+            notes.append(self.s.load_note)
         try:   # add-on copies: outdated / withdrawn ones, extra backups
             from swale.addons.official import housekeeping as addon_housekeeping
             notes += addon_housekeeping()
@@ -310,9 +316,11 @@ class MainWindow(QMainWindow):
             from swale.core import hotfix
             hotfix.housekeeping()
             if HOTFIX_FAILED:
-                notes.append(HOTFIX_FAILED)
-            if HOTFIX:
-                QTimer.singleShot(60_000, hotfix.mark_good)
+                notes.append(f"Hot-fix {HOTFIX_FAILED} was switched off because Swale didn't start cleanly with "
+                             "it. Settings → Online fixes & tips can switch it on again or remove it.")
+            if HOTFIX:   # the window opened and stayed up: this start worked (also confirmed on close)
+                from swale.core.core_update import GOOD_AFTER_SEC
+                QTimer.singleShot(GOOD_AFTER_SEC * 1000, hotfix.mark_good)
         except Exception:  # noqa: BLE001
             pass
         try:
@@ -328,7 +336,7 @@ class MainWindow(QMainWindow):
             from swale.core import autoupdate
             QTimer.singleShot(4000, lambda: autoupdate.start(self.s, self._bg_note.emit))
         for i, n in enumerate(notes):
-            QTimer.singleShot(2500 + 9000 * i, lambda n=n: self.status.showMessage(n, 15000))
+            QTimer.singleShot(2500 + 9000 * i, lambda n=n: self.status.showMessage(str(n), 15000))
         try:
             from swale.core import core_update
             note = core_update.housekeeping()
@@ -338,6 +346,16 @@ class MainWindow(QMainWindow):
             return
         if note:
             QTimer.singleShot(1500, lambda: self.status.showMessage(note, 20000))
+
+    def bring_to_front(self, msg: str = "show") -> None:
+        """A second Swale was started: show this one instead (and the tab it asked for)."""
+        if msg.startswith("tab:"):
+            self.show_tab(msg[4:])
+        if self.isMinimized():
+            self.showNormal()
+        self.show()
+        self.raise_()
+        self.activateWindow()
 
     def _on_bg_note(self, msg: str) -> None:
         """A message from the background updates (yt-dlp, hot-fix, add-on restored)."""
@@ -407,10 +425,47 @@ class MainWindow(QMainWindow):
 
     # ---- lifecycle ------------------------------------------------------------------
     def closeEvent(self, e) -> None:
-        try:   # a core update that got as far as a normal close has proven it starts
-            from swale.core import core_update
+        self.final_save()
+        super().closeEvent(e)
+
+    def autosave(self) -> bool:
+        """Every few seconds and when Swale quits in any way: pull each tab's current choices into
+        the settings and write settings.json when something changed (a crash, a kill or a power cut
+        used to lose everything changed since Swale was opened). Returns True when it wrote."""
+        widgets = []
+        for p in self.pages:
+            widgets.append(p.widget)
+            try:   # sections inside a tab (e.g. the Converter's GIF and picture parts)
+                widgets += [w for w in p.widget.findChildren(QWidget) if hasattr(w, "store_settings")]
+            except RuntimeError:
+                pass
+        for w in widgets:
+            fn = getattr(w, "store_settings", None)
+            if fn:
+                try:
+                    fn()
+                except Exception:  # noqa: BLE001
+                    pass
+        try:
+            self.s.set("window_geometry", bytes(self.saveGeometry().toHex()).decode())
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            return self.s.save_if_changed()
+        except OSError:
+            return False
+
+    def final_save(self) -> None:
+        """Closing (window closed, app quit, logout / SIGTERM): confirm this start, stop the tabs'
+        work, save. Runs once."""
+        if getattr(self, "_final_saved", False):
+            return
+        self._final_saved = True
+        try:   # a core update / hot-fix that got as far as a normal close has proven it starts
+            from swale.core import core_update, hotfix
             if core_update.running_overlay():
                 core_update.mark_good()
+            hotfix.mark_good()
         except Exception:  # noqa: BLE001
             pass
         for p in self.pages:
@@ -426,8 +481,10 @@ class MainWindow(QMainWindow):
             except Exception:  # noqa: BLE001
                 pass
         self.s.set("window_geometry", bytes(self.saveGeometry().toHex()).decode())
-        self.s.save()
-        super().closeEvent(e)
+        try:
+            self.s.save()
+        except OSError:
+            pass
 
 
 def _print_check() -> int:
@@ -450,6 +507,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--check", action="store_true", help="print detected tools and exit")
     ap.add_argument("--tab", help="open on a tab (Downloader, Recorder, Converter, TTS & Ambience, AI Images, Add-ons, Settings, Notes)")
     ap.add_argument("--create-desktop-shortcut", action="store_true", help="create the desktop shortcut and exit")
+    ap.add_argument("--restarted", action="store_true", help=argparse.SUPPRESS)  # after an update: wait for the old one
     args, qt_args = ap.parse_known_args(argv if argv is not None else sys.argv[1:])
     if sys.platform == "win32":
         from swale.platform.windows import prepare_process
@@ -464,10 +522,44 @@ def main(argv: list[str] | None = None) -> int:
     QApplication.setApplicationName(APP_NAME)
     QApplication.setDesktopFileName(APP_ID)  # matches swale.desktop -> correct Wayland icon
     app = QApplication([sys.argv[0], *qt_args])
+    from swale.platform.instance import SingleInstance, tell_running
+    inst = SingleInstance()
+    if not inst.acquire(20_000 if args.restarted else 0):
+        if tell_running(f"tab:{args.tab}" if args.tab else "show"):
+            return 0                                   # the open Swale came to the front
+        if not inst.acquire(3000):                     # it is just closing / not answering
+            QMessageBox.information(None, APP_NAME, "Swale is already open.")
+            return 0
+    inst.listen()
     apply_theme(app)
     app.setWindowIcon(app_icon())
     w = MainWindow()
+    inst.message.connect(w.bring_to_front)
+    app.aboutToQuit.connect(w.final_save)              # logout / SIGTERM / quit(): still saved
+    _quit_on_signals(app)
     if args.tab:
         w.show_tab(args.tab)
     w.show()
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        inst.release()
+
+
+def _quit_on_signals(app) -> None:
+    """SIGTERM / SIGINT (logout, shutdown, kill) close Swale normally, so settings, the queue and the
+    hot-fix / core-update confirmation are saved. Python only sees signals while it runs some code,
+    so a light timer lets it look every half second."""
+    import signal
+    for sig in (getattr(signal, "SIGTERM", None), getattr(signal, "SIGINT", None),
+                getattr(signal, "SIGHUP", None)):
+        if sig is None:
+            continue
+        try:
+            signal.signal(sig, lambda *_: app.quit())
+        except (ValueError, OSError):
+            pass
+    t = QTimer(app)
+    t.timeout.connect(lambda: None)
+    t.start(500)
+    app._signal_timer = t

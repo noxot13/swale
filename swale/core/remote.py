@@ -89,7 +89,7 @@ def set_enabled(on: bool) -> None:
 
 def config(refresh: bool = False) -> dict:
     """The config in effect: newest of (downloaded + signed, built-in), then your overrides."""
-    global _cache
+    global _cache, _generation
     with _lock:
         if _cache is not None and not refresh:
             return _cache
@@ -109,8 +109,20 @@ def config(refresh: bool = False) -> dict:
         if over:
             src += " + your overrides"
         _status.update(source=src, issued=str(base.get("issued") or ""))
+        if _cache is None or _cache != out:
+            _generation += 1
         _cache = out
         return out
+
+
+_generation = 0
+
+
+def generation() -> int:
+    """Goes up whenever the config in effect changes (e.g. a newer online list arrived), so the
+    Add-ons tab can look for add-on updates right then instead of only once after start-up."""
+    config()
+    return _generation
 
 
 def status() -> dict:

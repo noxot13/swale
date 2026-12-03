@@ -157,10 +157,15 @@ class SettingsTab(QWidget):
         self.btn_hotfix_file = QPushButton("Install fix file…")
         self.btn_hotfix_file.setToolTip("A swale-hotfix-….zip or a site plug-in zip - Swale checks its signature first.")
         self.btn_hotfix_remove = QPushButton("Remove hot-fix")
+        self.btn_hotfix_retry = QPushButton("Switch hot-fix on again")
+        self.btn_hotfix_retry.setToolTip("Gives a hot-fix that was switched off (Swale didn't start cleanly with it) "
+                                         "another try on the next start.")
+        self.btn_hotfix_retry.hide()
         self.btn_overrides = QPushButton("Open overrides folder")
         self.btn_overrides.setToolTip("Your own config.json (changes on top of the online list), snippets.json "
                                       "(prompt snippets) and notes/*.md (manual pages). Never overwritten by updates.")
-        for b in (self.btn_online_check, self.btn_hotfix_file, self.btn_hotfix_remove, self.btn_overrides):
+        for b in (self.btn_online_check, self.btn_hotfix_file, self.btn_hotfix_remove, self.btn_hotfix_retry,
+                  self.btn_overrides):
             orow.addWidget(b)
         orow.addStretch(1)
         c.add_layout(orow)
@@ -264,6 +269,7 @@ class SettingsTab(QWidget):
         self.btn_online_check.clicked.connect(lambda: self.check_online())
         self.btn_hotfix_file.clicked.connect(lambda: self.install_fix_file())
         self.btn_hotfix_remove.clicked.connect(self.remove_hotfix)
+        self.btn_hotfix_retry.clicked.connect(self.retry_hotfix)
         self.btn_overrides.clicked.connect(self.open_overrides)
         self._online_done.connect(self._on_online_done)
         self.btn_menu_remove.clicked.connect(lambda: self.app_menu(False))
@@ -374,11 +380,16 @@ class SettingsTab(QWidget):
                  + (f" · last checked {_t.strftime('%Y-%m-%d %H:%M', _t.localtime(when))}" if when else "")]
         if st.get("error"):
             lines.append(f"Last check: {st['error']}")
-        h = hotfix.active()
+        try:   # the one in use, else the newest installed - also one that was switched off
+            h = hotfix.active() or next(iter(hotfix.installed()), None)
+        except Exception:  # noqa: BLE001
+            h = None
         if h:
-            state = {"good": "working", "trial": "on trial", "bad": "withdrawn"}.get(h.get("status"), h.get("status"))
+            bad = h.get("status") == "bad"
+            state = {"good": "working", "trial": "on trial",
+                     "bad": "switched off - Swale didn't start cleanly with it"}.get(h.get("status"), h.get("status"))
             lines.append(f"Hot-fix {h.get('id')}: {h.get('about', '')} ({state})"
-                         + ("" if HOTFIX else " - active after a restart"))
+                         + ("" if HOTFIX or bad else " - active after a restart"))
         else:
             lines.append("No hot-fix installed.")
         try:
@@ -390,6 +401,7 @@ class SettingsTab(QWidget):
             lines.append("Updated site plug-ins: " + ", ".join(upd))
         self.online_state.setText("\n".join(lines))
         self.btn_hotfix_remove.setEnabled(bool(h))
+        self.btn_hotfix_retry.setVisible(bool(h) and h.get("status") == "bad")
         tips = remote.tips() if hasattr(remote, "tips") else []
         if tips:
             import random
@@ -455,6 +467,14 @@ class SettingsTab(QWidget):
         from swale.core import hotfix
         try:
             self._msg(hotfix.remove())
+        except Exception as e:  # noqa: BLE001
+            self._msg(str(e))
+        self.refresh_online()
+
+    def retry_hotfix(self) -> None:
+        from swale.core import hotfix
+        try:
+            self._msg(hotfix.retry())
         except Exception as e:  # noqa: BLE001
             self._msg(str(e))
         self.refresh_online()

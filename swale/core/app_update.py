@@ -145,11 +145,13 @@ def check_for_update(repo: str | None = None, fetch=_get_json) -> UpdateInfo:
         if isinstance(e, CoolingDown):
             return UpdateInfo("error", f"GitHub asked Swale to slow down. {str(e).split(' - ')[-1].capitalize()}.")
         return UpdateInfo("error", f"Couldn't reach GitHub ({e}). Check your connection and try again.")
-    tag = (data.get("tag_name") or "").lstrip("vV")
+    if not isinstance(data, dict):
+        return UpdateInfo("error", "GitHub sent an answer Swale didn't understand. Try again later.")
+    tag = str(data.get("tag_name") or "").lstrip("vV")
     if not tag:
         return UpdateInfo("unpublished", "No Swale releases have been published yet.")
     info = UpdateInfo("current", f"You're up to date (Swale {__version__}).", latest=tag,
-                      url=data.get("html_url", ""), assets=data.get("assets", []), body=data.get("body") or "")
+                      url=data.get("html_url", ""), assets=[a for a in (data.get("assets") or []) if isinstance(a, dict)], body=data.get("body") or "")
     if is_newer(tag, __version__):
         info.status = "update"
         info.message = f"Swale {tag} is available (you have {__version__})."
@@ -193,7 +195,11 @@ def _download(url: str, dest: Path, progress=None) -> None:
             f.write(chunk)
             done += len(chunk)
             if progress and total:
-                progress(int(done * 100 / total))
+                progress(min(99, int(done * 100 / total)))
+    if total and done != total:            # the connection dropped part-way
+        raise RuntimeError("Download was incomplete - please try again.")
+    if progress:
+        progress(100)
 
 
 def _sha256(path: Path) -> str:
@@ -204,21 +210,38 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def _is_sha(s: str) -> bool:
+    return len(s) == 64 and all(c in "0123456789abcdef" for c in s.lower())
+
+
+def parse_sha_list(text: str, name: str, single_ok: bool = False) -> str | None:
+    """The checksum for `name` in a `sha256sum` style list. A bare checksum line only counts in
+    a file made for exactly this download (<name>.sha256), never in a SHA256SUMS list."""
+    for line in text.splitlines():
+        parts = line.split()
+        if not parts or not _is_sha(parts[0]):
+            continue
+        if len(parts) == 1 and single_ok:
+            return parts[0].lower()
+        if len(parts) >= 2 and parts[-1].lstrip("*").split("/")[-1] == name:
+            return parts[0].lower()
+    return None
+
+
 def _expected_sha(assets: list[dict], name: str) -> str | None:
-    """Look for <name>.sha256 or SHA256SUMS among the release assets."""
-    for a in assets:
-        n = a.get("name", "")
-        if n in (f"{name}.sha256", "SHA256SUMS", "sha256sums.txt"):
-            try:
-                req = urllib.request.Request(a["browser_download_url"], headers={"User-Agent": USER_AGENT})
-                with urllib.request.urlopen(req, timeout=20) as r:
-                    text = r.read().decode(errors="replace")
-            except OSError:
-                return None
-            for line in text.splitlines():
-                parts = line.split()
-                if parts and (len(parts) == 1 or parts[-1].lstrip("*") == name):
-                    return parts[0].lower()
+    """Look for <name>.sha256 (first) or SHA256SUMS among the release assets."""
+    order = (f"{name}.sha256", "SHA256SUMS", "sha256sums.txt", "SHA256SUMS.txt")
+    found = sorted((a for a in assets if a.get("name", "") in order), key=lambda a: order.index(a["name"]))
+    for a in found:
+        try:
+            req = urllib.request.Request(a["browser_download_url"], headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                text = r.read(1 << 20).decode(errors="replace")
+        except (OSError, KeyError, ValueError):
+            continue
+        want = parse_sha_list(text, name, single_ok=(a["name"] == f"{name}.sha256"))
+        if want:
+            return want
     return None
 
 
@@ -269,7 +292,10 @@ def update_appimage(info: UpdateInfo, progress=None, current: str | None = None)
         if not is_appimage_file(tmp_path):
             raise RuntimeError("The downloaded file isn't a valid AppImage.")
         want = _expected_sha(info.assets, asset["name"])
-        if want and _sha256(tmp_path) != want:
+        if not want:
+            raise RuntimeError("The release has no checksum for this download, so Swale didn't install it. "
+                               "Download it by hand from the release page instead.")
+        if _sha256(tmp_path) != want:
             raise RuntimeError("Checksum mismatch - the update was not installed.")
         tmp_path.chmod(tmp_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         os.replace(tmp_path, current_path)
@@ -281,19 +307,26 @@ def update_appimage(info: UpdateInfo, progress=None, current: str | None = None)
 
 def restart_appimage(path: str | None = None) -> None:
     target = path or os.environ["APPIMAGE"]
-    subprocess.Popen([target], start_new_session=True)
+    env = {k: v for k, v in os.environ.items() if k != "SWALE_CHILD"}
+    subprocess.Popen([target, "--restarted"], start_new_session=True, env=env)
 
 
 def update_windows(info: UpdateInfo, progress=None) -> Path:  # pragma: no cover - Windows only
     asset = pick_asset(info.assets, "windows")
     if not asset:
         raise RuntimeError("This release has no Windows download.")
-    dest = Path(tempfile.gettempdir()) / asset["name"]
+    dest = Path(tempfile.mkdtemp(prefix="swale-update-")) / Path(asset["name"]).name
     _download(asset["browser_download_url"], dest, progress)
-    want = _expected_sha(info.assets, asset["name"])
-    if want and _sha256(dest) != want:
+    size = asset.get("size")
+    if size and dest.stat().st_size != size:
         dest.unlink(missing_ok=True)
-        raise RuntimeError("Checksum mismatch - the update was not installed.")
+        raise RuntimeError("Download was incomplete - please try again.")
+    want = _expected_sha(info.assets, asset["name"])
+    if not want or _sha256(dest) != want:
+        dest.unlink(missing_ok=True)
+        raise RuntimeError("Checksum mismatch - the update was not installed." if want else
+                           "The release has no checksum for this download, so Swale didn't install it. "
+                           "Download it by hand from the release page instead.")
     if dest.suffix.lower() == ".zip":
         os.startfile(str(dest.parent))  # type: ignore[attr-defined]
     else:
