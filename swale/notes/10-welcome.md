@@ -18,7 +18,20 @@ Everything in this manual works offline - it's a set of files on your computer, 
 - **Settings** - app-wide options: **Create / Remove desktop shortcut**, **Forget download history**, **Check for updates**, **Update yt-dlp**, **Components &amp; updates** (Swale, yt-dlp, deno, ffmpeg, add-ons) and the Kokoro model folder. Each tab keeps its own save folder on that tab.
 - **Notes** - opens this manual.
 
-## What's new in 0.7.0 {#whats-new}
+## What's new in 0.8.0 {#whats-new}
+
+A repair release: nothing new to learn, many things that could go wrong now don't.
+
+- **Downloads**: a download that hits a problem (an unplugged drive, a full disk, a folder Swale can't write to) is marked **Failed** with an explanation and the queue carries on - it used to stop silently. Rows interrupted by a crash come back as **Paused** ("press Resume"). Starting or clearing the queue no longer freezes the window for a few seconds, and changing a container (e.g. to WebM) of a long video no longer gets stuck.
+- **Settings are saved as you go** (every few seconds and when your computer logs out or shuts down), not only when you close the window. A damaged settings file is set aside and the last good copy is used.
+- **One Swale at a time**: starting Swale again brings the open window to the front instead of opening a second copy that would overwrite the first one's queue and settings.
+- **Updates are always checked** against the release's checksum before anything is replaced; without a checksum Swale doesn't install them. A download that stops part-way is noticed.
+- **Hot-fixes**: a fix is no longer switched off by mistake (Swale's own helper programs counted as starts), a removed fix stays removed, and **Settings → Online fixes & tips** can switch a fix that was turned off back on or remove it. The note about a skipped fix is shown again.
+- **Add-ons**: an add-on update shows up as soon as a newer online list arrives (not only once after start-up), its progress says when it is testing the add-on, and two installs of the same add-on can't run at once.
+- **Recorder**: no more stalls with talkative capture programs; pressing Record while the last recording is still being saved says so.
+- **AI Images 0.8.0**: the stats under Start/Stop no longer go missing after a quick Stop → Start, and a model download that had already finished no longer fails on every retry.
+
+## What was new in 0.7.0 {#whats-new-070}
 
 - **Add-ons are truly optional**: TTS &amp; Ambience and AI Images aren't part of the Swale download any more, so Swale is smaller. **Install** on an add-on's card (Add-ons tab) downloads it first (checked against the release's checksums), then sets it up. Already using one? Swale fetches it again by itself after the update. Swale keeps exactly one previous copy of an add-on for **Roll back** and removes it once the new one has worked a while.
 - **Online fixes &amp; tips** (Settings): a small **signed** list Swale reads from GitHub - starter models, which graphics cards get which PyTorch, tips, and switches for site helpers - so these can change without a new Swale. Small **signed hot-fixes** (one or two files) and **site plug-ins** install by themselves, check themselves on the next start and undo themselves if something's wrong. Your own changes go in the **overrides folder**. See [Online fixes](#online-fixes).

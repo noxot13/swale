@@ -2,7 +2,7 @@
 
 A calm, dark media toolkit for Linux and Windows. Download audio and video, record what's playing, convert and resize files, make GIFs, convert pictures and icons, and optionally make layered text-to-speech tracks or AI pictures.
 
-**Version 0.7.0** · [GitHub](https://github.com/noxot13/swale) · License: [MIT](LICENSE)
+**Version 0.8.0** · [GitHub](https://github.com/noxot13/swale) · License: [MIT](LICENSE)
 
 ## Features
 
@@ -20,23 +20,23 @@ Default folders: `<Music>/Swale`, `<Music>/Swale/Recordings`, `<Music>/Swale/Con
 
 ## Install
 
-Downloads and checksums (`SHA256SUMS`) are on the [v0.7.0 release](https://github.com/noxot13/swale/releases/tag/v0.7.0).
+Downloads and checksums (`SHA256SUMS`) are on the [v0.8.0 release](https://github.com/noxot13/swale/releases/tag/v0.8.0).
 
 ### Windows 10 / 11 (x86_64)
 
 Download the installer from [Releases](https://github.com/noxot13/swale/releases). (Since 0.5.0 there is no portable zip.)
 
-- **Installer** (`Swale-0.7.0-windows-x86_64-setup.exe`) — run it, then choose "Install for me only" (no admin, `%LOCALAPPDATA%\Programs\Swale`) or "Install for all users" (`C:\Program Files\Swale`). Settings always stay per user (`%APPDATA%\swale`, `%LOCALAPPDATA%\swale`). The installer's "Desktop shortcut" box is the only shortcut offer (updates keep your choice). `Swale-debug.bat` in Swale's folder opens Swale with a console for troubleshooting.
+- **Installer** (`Swale-0.8.0-windows-x86_64-setup.exe`) — run it, then choose "Install for me only" (no admin, `%LOCALAPPDATA%\Programs\Swale`) or "Install for all users" (`C:\Program Files\Swale`). Settings always stay per user (`%APPDATA%\swale`, `%LOCALAPPDATA%\swale`). The installer's "Desktop shortcut" box is the only shortcut offer (updates keep your choice). `Swale-debug.bat` in Swale's folder opens Swale with a console for troubleshooting.
 
 Windows SmartScreen may warn the first time ("Windows protected your PC") because this build isn't code-signed: click **More info**, then **Run anyway**. Recording uses WASAPI loopback; track names come from the Windows Media Session.
 
 ### AppImage (any recent x86_64 Linux)
 
-Ubuntu / Pop!_OS 22.04+, Debian 12+, Fedora, Arch, and other systems with glibc 2.35 or newer. Download `Swale-0.7.0-x86_64.AppImage` from [Releases](https://github.com/noxot13/swale/releases), mark it executable, and run it:
+Ubuntu / Pop!_OS 22.04+, Debian 12+, Fedora, Arch, and other systems with glibc 2.35 or newer. Download `Swale-0.8.0-x86_64.AppImage` from [Releases](https://github.com/noxot13/swale/releases), mark it executable, and run it:
 
 ```sh
-chmod +x Swale-0.7.0-x86_64.AppImage
-./Swale-0.7.0-x86_64.AppImage
+chmod +x Swale-0.8.0-x86_64.AppImage
+./Swale-0.8.0-x86_64.AppImage
 ```
 
 Needs FUSE (install `libfuse2` on Ubuntu/Debian, `fuse2` on Arch, or `fuse` on Fedora if it fails to start). The AppImage bundles a portable Python and a trimmed PySide6. ffmpeg, yt-dlp and deno can come from your system packages or from Settings → Components & updates (yt-dlp also from Settings → Update yt-dlp). On first run it registers a "Swale (AppImage)" launcher entry (kept in sync if the file moves) and carries its own playerctl. Optional add-ons such as TTS & Ambience install on demand with the AppImage's own pip into `~/.local/share/swale/addons/`.
@@ -50,7 +50,7 @@ yay -S swale
 # or: paru -S swale
 ```
 
-Until then, download `PKGBUILD` and `swale-0.7.0.tar.gz` from the [v0.7.0 release](https://github.com/noxot13/swale/releases/tag/v0.7.0) into the same folder, then:
+Until then, download `PKGBUILD` and `swale-0.8.0.tar.gz` from the [v0.8.0 release](https://github.com/noxot13/swale/releases/tag/v0.8.0) into the same folder, then:
 
 ```sh
 makepkg -si
@@ -97,7 +97,7 @@ cd swale
 swale --check                     # list detected tools
 ```
 
-You can also extract `swale-0.7.0.tar.gz` from the release and run `./install.sh` from that folder.
+You can also extract `swale-0.8.0.tar.gz` from the release and run `./install.sh` from that folder.
 
 ## Updating
 

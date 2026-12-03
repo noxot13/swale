@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "swale"
-version = "0.7.0"
+version = "0.8.0"
 description = "A calm media toolkit: download (yt-dlp), record system audio, convert/shrink media, GIFs and pictures, optional offline TTS and AI images."
 readme = "README.md"
 license = "MIT"

@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.8.0 — 3 December 2026
+
+Bug-fix release (review of 0.7.0). No new features; settings, queue and add-ons carry over.
+
+### Downloader queue
+- A download that raises (output folder can't be created on an unplugged drive / full disk / no permission, or any other unexpected error) is marked **Failed** with a plain explanation and the queue goes on with the next row; before, the worker thread died silently, the row stayed "Queued"/"Downloading" and the queue said "0 done". Rows left "Downloading" when the worker ends are set to **Paused** ("Interrupted - press Resume").
+- `queue.json` is written under one lock through a unique temporary file and `os.replace`; the shared `queue.tmp` could be swapped away by a second writer (FileNotFoundError that killed the worker or the link-expander). A failed save is logged and shown once instead of crashing.
+- One bad link no longer aborts "add links" for the rest (each link falls back to a plain row).
+- **Start** while the worker is still stopping no longer joins it for 5 s on the GUI thread (window freeze, and nothing running afterwards): the queue restarts by itself when the old worker ends. **Clear all** waits at most 2 s, then cleans up partial files in the background.
+
+### Converter / container change
+- ffmpeg runs with `-nostdin -nostats -loglevel error` and its messages are read while it runs, so a long re-encode (WebM/MKV) can't fill the pipe and hang at "Changing to WebM…".
+
+### Settings
+- Saved every 10 s when something changed, on log-out / shutdown (`aboutToQuit`) and on SIGTERM / SIGINT / SIGHUP - not only when the window is closed. Identical saves are skipped.
+- `settings.json.bak` keeps the previous good file; a damaged settings file is kept as `settings.damaged-<time>.json` and the backup is used (status bar note). A settings file that is valid JSON but not an object, or a non-numeric `settings_version`, no longer stops Swale from starting.
+
+### One Swale at a time
+- A lock file in Swale's config folder (QLockFile, stale locks from crashes are taken over); a second start asks the open Swale to come to the front (and open the tab it was asked for) via a local socket and quits. A restart after an update (`--restarted`) waits up to 20 s for the old Swale to close. `SWALE_ALLOW_MULTIPLE=1` switches it off.
+
+### Updates
+- **AppImage / Windows full updates** are installed only when the release's checksum (`<file>.sha256` or `SHA256SUMS`) was found and matches; before, a checksum that couldn't be fetched meant "install unchecked". A bare checksum line is only accepted from `<file>.sha256`, never from a `SHA256SUMS` list. Windows downloads go to a private temp folder and are size-checked.
+- **Add-on downloads** always need a checksum (an online-list entry without `sha256` falls back to the release's `SHA256SUMS`).
+- **yt-dlp / deno / ffmpeg** updates are checked against the checksum file their projects publish (`SHA2-256SUMS`, `<file>.sha256sum`, `checksums.sha256`) when there is one; every download is compared with its announced size.
+- **Core update safety net**: closing Swale only confirms the core that is actually running (installing a newer core and then closing the old one used to mark the new, never-started core "good"). Installing a core update while running from the old core keeps the running session's imports working until the restart.
+- The update dialog no longer stays on "Checking…" when the check itself fails; the Components panel always becomes usable again after an error.
+
+### Hot-fixes
+- Swale's own helper processes (self-checks, add-on tests, the Windows recorder helper) set `SWALE_CHILD=1` and no longer count as starts of a hot-fix / core update on trial - that alone could switch a good fix off.
+- A fix is confirmed after 8 s of running (was 60 s), like core updates.
+- The loader no longer fails silently when a fix's `state.json` is missing.
+- **Remove hot-fix** also works for a fix that was switched off; a removed fix is remembered and not installed again from the online list (installing it by file clears that). New **Switch hot-fix on again** button.
+- The "hot-fix was switched off" status-bar note works again (it crashed on a number).
+
+### Add-ons
+- One install per add-on at a time (start-up restore and an Install / Update click could replace each other's files); a second request finds the version already installed.
+- After the download, the progress line says the add-on is being checked and test-started instead of sitting at "100 %".
+- The Add-ons tab looks for add-on updates whenever a newer online list arrives, not once 45 s after start-up.
+- Model downloads: a finished `.part` file that the server answers with "416 Range Not Satisfiable" is completed (or restarted when it doesn't fit) instead of failing on every try.
+
+### Recorder
+- The capture program's messages are read while recording (a chatty `pw-record` / `parec` could stall after 64 KB).
+- Each recording has its own stop flag (an old now-playing poller can't be revived); pressing Record while the last recording is still being saved shows a note instead of doing nothing.
+
+### AI Images 0.8.0 (needs Swale 0.7.0+)
+- The stats poller is per session: a quick Stop → Start no longer leaves the new session without stats, and an old poller can't clean up the new ComfyUI.
+- The in-session gallery list keeps the same 300-picture cap as the saved gallery.
+- Model downloads: the 416 fix above.
+
 ## 0.7.0 — 1 December 2026
 
 ### Add-ons
