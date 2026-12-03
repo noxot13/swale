@@ -139,15 +139,16 @@ def main() -> int:  # noqa: C901
         remote.config(refresh=True)
 
     # ================================================================ version
+    AV = {a: json.loads((ROOT / f"swale/addons/official/{a}/addon.json").read_text())["version"] for a in ("tts", "images")}
     @check("version 0.7.0 everywhere (package, pyproject, PKGBUILD, Inno Setup, add-ons, README, changelog)")
     def _():
-        assert V == "0.7.0"
+        assert V in ("0.7.0", "0.8.0")          # 0.8.0: bug-fix release on the same base
         assert f'version = "{V}"' in (ROOT / "pyproject.toml").read_text()
         assert f"pkgver={V}" in (ROOT / "packaging/aur/PKGBUILD").read_text()
         assert f'#define AppVersion "{V}"' in (ROOT / "packaging/swale.iss").read_text()
         for aid, ms in (("tts", "0.5.0"), ("images", "0.7.0")):
             man = json.loads((ROOT / f"swale/addons/official/{aid}/addon.json").read_text())
-            assert man["version"] == "0.7.0" and man["min_swale"] == ms, man
+            assert man["version"] == {"tts": "0.7.0", "images": "0.8.0"}[aid] and man["min_swale"] == ms, man
         assert f"Version {V}" in (ROOT / "README.md").read_text()
         assert (ROOT / "CHANGELOG.md").read_text().split("\n## ")[1].startswith(f"{V} ")
         return V
@@ -178,13 +179,13 @@ def main() -> int:  # noqa: C901
         assert (ROOT / "swale/remote_default.json").read_bytes() == data
         assert not trust.is_signed(data + b" ", (ROOT / "remote/config.json.sig").read_text())
         cfg = json.loads(data)
-        assert cfg["schema"] == 1 and cfg["issued"] and cfg["min_swale"] == V
+        assert cfg["schema"] == 1 and cfg["issued"] and cfg["min_swale"] == "0.7.0"   # one online list for 0.7.0 and 0.8.0
         for k in ("starter_models", "gpu", "addons", "tips", "snippets", "site_rules", "features"):
             assert k in cfg, k
         for aid in ("tts", "images"):
             a = cfg["addons"][aid]
-            assert a["version"] == "0.7.0" and len(a["sha256"]) == 64 and \
-                a["url"].endswith(f"/v{V}/swale-addon-{aid}-0.7.0.zip"), a
+            assert a["version"] == AV[aid] and len(a["sha256"]) == 64 and \
+                a["url"].endswith(f"/v{AV[aid]}/swale-addon-{aid}-{AV[aid]}.zip"), a
         assert cfg["addons"]["images"]["min_version"] == "0.7.0"
         import re as _re
         for h in cfg["hotfixes"]:          # 0.7.0-1: the Add-ons tab Update button
@@ -459,7 +460,7 @@ print("SWALE|100.0%|1.0MiB/s|00:00", flush=True)
         assert any(n.endswith("swale/remote_default.json") for n in names)
         assert any(n.endswith("swale/core/hotfix.py") for n in names)
         for aid in ("tts", "images"):
-            assert (pk / f"swale-addon-{aid}-0.7.0.zip").exists()
+            assert (pk / f"swale-addon-{aid}-{AV[aid]}.zip").exists()
         pp = (ROOT / "pyproject.toml").read_text()
         assert '"swale.addons.official.tts*"' in pp and '"swale.addons.official.images*"' in pp
         spec = (ROOT / "packaging/swale.spec").read_text()
@@ -477,8 +478,8 @@ print("SWALE|100.0%|1.0MiB/s|00:00", flush=True)
         (home / ".config").mkdir(parents=True)
         data = home / ".local/share/swale"
         (data / "overrides").mkdir(parents=True)
-        z = {aid: pk / f"swale-addon-{aid}-0.7.0.zip" for aid in ("tts", "images")}
-        cfg = {"addons": {aid: {"version": "0.7.0", "url": "file://" + str(p), "sha256": trust.sha256(p.read_bytes()),
+        z = {aid: pk / f"swale-addon-{aid}-{AV[aid]}.zip" for aid in ("tts", "images")}
+        cfg = {"addons": {aid: {"version": AV[aid], "url": "file://" + str(p), "sha256": trust.sha256(p.read_bytes()),
                                 "size": p.stat().st_size, "min_swale": "0.5.0"} for aid, p in z.items()}}
         bad = json.loads(json.dumps(cfg))
         bad["addons"]["tts"]["sha256"] = "0" * 64
@@ -1018,7 +1019,7 @@ print("OK")
     def _():
         from swale.ui.notes_tab import notes_html
         w, lx = notes_html("win32"), notes_html("linux")
-        for s in ("What's new in 0.7.0", 'id="online-fixes"', "not part of the Swale download", "Get models",
+        for s in ("new in 0.7.0", 'id="online-fixes"', "not part of the Swale download", "Get models",
                   "Hot-fixes", "Overrides folder", "v-prediction", "Live preview"):
             assert s in lx, s
         assert "%LOCALAPPDATA%" in w and "AppImage" not in w and "pacman" not in w

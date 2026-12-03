@@ -120,10 +120,10 @@ def main() -> int:  # noqa: C901
     # ------------------------------------------------------------------ version
     @check("version 0.7.0: package, RUNTIME 2, AI Images 0.7.0 (runs on 0.7.0+), TTS 0.7.0 (runs on 0.5.0+)")
     def _():
-        assert V == "0.7.0" and swale.RUNTIME == 2
+        assert V in ("0.7.0", "0.8.0") and swale.RUNTIME == 2
         im = json.loads((ROOT / "swale/addons/official/images/addon.json").read_text())
         tts = json.loads((ROOT / "swale/addons/official/tts/addon.json").read_text())
-        assert im["version"] == "0.7.0" and im["min_swale"] == "0.7.0", im
+        assert im["version"] in ("0.7.0", "0.8.0") and im["min_swale"] == "0.7.0", im
         assert tts["version"] == "0.7.0" and tts["min_swale"] == "0.5.0", tts
         return f"{V} rt{swale.RUNTIME}"
 
@@ -774,7 +774,8 @@ def main() -> int:  # noqa: C901
                            capture_output=True, text=True)
         assert r.returncode == 0, r.stderr[-800:]
         names = sorted(p.name for p in o.iterdir())
-        assert "swale-addon-images-0.7.0.zip" in names and "swale-addon-tts-0.7.0.zip" in names, names
+        im_v = json.loads((ROOT / "swale/addons/official/images/addon.json").read_text())["version"]
+        assert f"swale-addon-images-{im_v}.zip" in names and "swale-addon-tts-0.7.0.zip" in names, names
         core = o / f"swale-core-{V}-rt2.zip"
         with zipfile.ZipFile(core) as z:
             nl = z.namelist()

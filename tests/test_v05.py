@@ -134,7 +134,7 @@ def main() -> int:  # noqa: C901
 
     @check("version 0.7.x everywhere (package, pyproject, PKGBUILD, Inno Setup, README, changelog; TTS add-on 0.7.0)")
     def _():
-        assert V.startswith("0.7.")
+        assert V.startswith(("0.7.", "0.8."))
         assert f'version = "{V}"' in (ROOT / "pyproject.toml").read_text()
         assert f"pkgver={V}" in (ROOT / "packaging/aur/PKGBUILD").read_text()
         assert f'#define AppVersion "{V}"' in (ROOT / "packaging/swale.iss").read_text()
