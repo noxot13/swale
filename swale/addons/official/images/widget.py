@@ -1848,6 +1848,9 @@ class ImagesWidget(QWidget):
         it.setData(Qt.UserRole, g)
         if front:
             self.gal.insertItem(0, it)
+            while self.gal.count() > GALLERY_MAX:       # same cap as the saved gallery (oldest go)
+                old = self.gal.takeItem(self.gal.count() - 1)
+                del old
         else:
             self.gal.addItem(it)
 

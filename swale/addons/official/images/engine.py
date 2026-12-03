@@ -178,6 +178,7 @@ class ImageEngine:
     _folder_paths: dict | None = None
     _reader: threading.Thread | None = None
     _poller: threading.Thread | None = None
+    _poll_gen = 0                       # each session's poller; an older one ends by itself
 
     # ---- state ------------------------------------------------------------------------------
     @classmethod
@@ -377,12 +378,14 @@ class ImageEngine:
 
     @classmethod
     def _start_poller(cls) -> None:
-        if cls._poller and cls._poller.is_alive():
-            return
+        # always a fresh poller for this session: the old one could be just ending (quick
+        # Stop -> Start) and the new session then had no stats at all
+        cls._poll_gen += 1
+        gen, own = cls._poll_gen, cls.proc
 
         def poll():
             fails = 0
-            while cls.attached or (cls.proc is not None and cls.proc.poll() is None):
+            while gen == cls._poll_gen and (cls.attached or (own is not None and own.poll() is None)):
                 try:
                     cls.stats = {"ok": True, "data": ComfyClient(cls.host, cls.port).system_stats(4)}
                     fails = 0
@@ -396,7 +399,7 @@ class ImageEngine:
                 time.sleep(3)
             with cls._lock:
                 p = cls.proc
-                if p is not None and p.poll() is not None and cls.owned:     # it quit on its own
+                if p is not None and p is own and p.poll() is not None and cls.owned:   # it quit on its own
                     cls._emit(f"[Swale] ComfyUI quit by itself (exit code {p.returncode}).")
                     cls.exit_note = "ComfyUI quit unexpectedly - see the raw log"
                     cls._cleanup()

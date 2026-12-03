@@ -10,6 +10,7 @@ import json
 import re
 import struct
 import threading
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -199,6 +200,16 @@ def pick_default(options: list[str], wanted: str, pattern: str = "") -> str:
     return ""
 
 
+def range_total(err) -> int | None:
+    """The full size a server reports with "416 Range Not Satisfiable" (Content-Range: bytes */N)."""
+    try:
+        cr = (err.headers or {}).get("Content-Range") or ""
+        tail = cr.rsplit("/", 1)[1].strip()
+        return int(tail) if tail.isdigit() else None
+    except (AttributeError, IndexError, ValueError):
+        return None
+
+
 class Download:
     """Download one model file into a ComfyUI folder - only when the user asked for it."""
 
@@ -208,7 +219,7 @@ class Download:
         self.done = 0
         self.total = 0
 
-    def run(self, progress=None) -> Path:
+    def run(self, progress=None, _retry: bool = True) -> Path:
         self.dest.parent.mkdir(parents=True, exist_ok=True)
         part = self.dest.with_name(self.dest.name + ".part")
         have = part.stat().st_size if part.exists() else 0
@@ -216,7 +227,22 @@ class Download:
         if have:
             headers["Range"] = f"bytes={have}-"
         req = urllib.request.Request(self.url, headers=headers)
-        with urllib.request.urlopen(req, timeout=60) as r:
+        try:
+            r = urllib.request.urlopen(req, timeout=60)
+        except urllib.error.HTTPError as e:
+            # 416: the .part already holds the whole file (or more) - used to fail on every try
+            if e.code != 416 or not have:
+                raise
+            full = range_total(e)
+            if full == have:
+                part.replace(self.dest)
+                self.done = self.total = have
+                return self.dest
+            part.unlink(missing_ok=True)
+            if not _retry:
+                raise
+            return self.run(progress, _retry=False)
+        with r:
             if have and r.status != 206:
                 have = 0
             self.total = int(r.headers.get("Content-Length") or 0) + have

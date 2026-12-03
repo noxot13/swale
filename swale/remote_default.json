@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "issued": "2026-12-02T13:53:50Z",
+ "issued": "2026-12-03T14:25:00Z",
  "min_swale": "0.7.0",
  "about": "Swale online config. Signed with the project's key (config.json.sig); Swale ignores it otherwise.",
  "update_message": {},
@@ -22,11 +22,11 @@
    "size": 35260
   },
   "images": {
-   "version": "0.7.0",
+   "version": "0.8.0",
    "min_swale": "0.7.0",
-   "url": "https://github.com/noxot13/swale/releases/download/v0.7.0/swale-addon-images-0.7.0.zip",
-   "sha256": "413a0a7848772bed4897678bd282a601f7cc2dbebea8ffc0e3fb6633949029e0",
-   "size": 109122,
+   "url": "https://github.com/noxot13/swale/releases/download/v0.8.0/swale-addon-images-0.8.0.zip",
+   "sha256": "64110b9a15e76ff77bb060dc4b4d17458ce3931e184d00edd8d00e383d7c5b30",
+   "size": 109713,
    "min_version": "0.7.0"
   }
  },

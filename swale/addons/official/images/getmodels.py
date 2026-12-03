@@ -357,8 +357,13 @@ class Download:
                 raise RuntimeError(f"The site refused the download ({e.code}). It needs your {site} - add it in "
                                    "Get models → Keys.") from e
             if e.code == 416 and have:
-                part.replace(self.dest)
-                return self.dest
+                from .models import range_total
+                full = range_total(e)
+                if full is None or full == have:     # the .part is the whole file
+                    part.replace(self.dest)
+                    return self.dest
+                part.unlink(missing_ok=True)         # it doesn't fit the file: start again
+                return self.run(progress)
             raise
         with r:
             if have and r.status != 206:
