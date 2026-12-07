@@ -43,7 +43,7 @@ makepkg -si
 
 ### From source
 
-Needs Python 3.10+, PySide6, ffmpeg and deno.
+Needs Python 3.10+, ffmpeg and deno.
 
 ```sh
 git clone https://github.com/noxot13/swale.git
