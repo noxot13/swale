@@ -58,3 +58,7 @@ Use **Settings → Check for updates**. Tools and add-ons update from **Settings
 ## More
 
 Full details on every feature are in Swale's **Notes** tab.
+
+## License
+
+Swale is public domain under the [Unlicense](LICENSE). This covers every version, including releases that were published under MIT before.
